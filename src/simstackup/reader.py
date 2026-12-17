@@ -84,9 +84,9 @@ def check_schema_version (substrate_root):
   file_version = substrate_root.get("schemaVersion")
   file_tuple = parse_schema_version(file_version)
   if file_tuple is not None and file_tuple > parse_schema_version(SUPPORTED_SCHEMA_VERSION):
-    warnings.warn(f'this stackup file has schemaVersion="{file_version}", this reader supports versions up to '
-                  f'"{SUPPORTED_SCHEMA_VERSION}". The file may have attributes that are not used. Is there a newer '
-                  'version of simstackup?', StackupWarning, stacklevel=3)
+    warnings.warn(f'schemaVersion="{file_version}" is newer than "{SUPPORTED_SCHEMA_VERSION}", the latest that this '
+                  'reader knows. The file may have attributes that are not used. Is there a newer version of '
+                  'simstackup?', StackupWarning, stacklevel=3)
 
 
 # The attributes this reader knows, per element. Anything else in a file is not used: check_unknown_names()
