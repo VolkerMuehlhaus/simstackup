@@ -21,7 +21,7 @@
       table via a string Variable ("thermal_table_choice") instead
       of a hardcoded name. This enables switching datasets.       
   Requires gds2palace util_stackup_reader.py 1.7.0 or newer.
-  See ../../doc/XML_stackup_format/XML_stackup_format.md (full reference)
+  See ../doc/XML_stackup_format.md (full reference)
   and derived_layers.md (DerivedLayers reference). -->
   <Variables>
     <Variable Name="air_thickness" Value="200.0000" />

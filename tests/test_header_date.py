@@ -2,14 +2,12 @@
 of the description block. Every stackup reader's read_file_description() returns it with the description, so
 setupEM shows it there; the editor's own get_file_description() leaves it out, so the editable text never contains
 it. A restamp replaces the date and upgrades a header written before the date existed.
-
-    python -m pytest tests/test_stackup_header_date.py
 """
 import datetime
 import xml.etree.ElementTree as ET
 
-from gds2palace import stackup_reader
-from setupEM import stackup_writer as sw
+from simstackup import reader
+from simstackup import writer as sw
 
 SEP = "=" * 60
 GEN = f"{sw.GENERATOR_COMMENT_PREFIX} setupEM"
@@ -63,10 +61,10 @@ def test_legacy_single_comment_description_is_upgraded():
     assert comments(root) == [GEN, SEP, "old text", "Last changed: 2026-12-01", SEP]
 
 
-def test_setupEM_description_shows_the_date(tmp_path):
-    """read_file_description() of gds2palace's stackup reader, which setupEM displays, returns the date too."""
+def test_read_file_description_has_the_date(tmp_path):
+    """read_file_description() of the reader returns the date too."""
     root = root_with()
     sw.stamp_header_comments(root, "setupEM", "my stackup", last_changed="2026-12-01")
     path = tmp_path / "stackup.xml"
     ET.ElementTree(root).write(path, encoding="utf-8", xml_declaration=True)
-    assert stackup_reader.read_file_description(str(path)) == "my stackup\nLast changed: 2026-12-01"
+    assert reader.read_file_description(str(path)) == "my stackup\nLast changed: 2026-12-01"

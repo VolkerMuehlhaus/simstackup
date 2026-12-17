@@ -12,7 +12,7 @@ Document version: 2026-11-25
 [Generation 3: Variables and expressions (schemaVersion "3.1")](#generation-3-variables-and-expressions-schemaversion-31)  
 [Overriding Variables from a model script](#overriding-variables-from-a-model-script)  
 [Also arriving with schemaVersion "3.0": Derived Layers](#also-arriving-with-schemaversion-30-derived-layers)  
-[Beyond schemaVersion: Thermal Conductivity Tables](#beyond-schemaversion-thermal-conductivity-tables)  
+[Thermal Conductivity Tables](#thermal-conductivity-tables)  
 [Generation 4: Priority for overlapping volumes (schemaVersion "3.2")](#generation-4-priority-for-overlapping-volumes-schemaversion-32)  
 [Also arriving with schemaVersion "3.2": Thermal conductivity per direction](#also-arriving-with-schemaversion-32-thermal-conductivity-per-direction)  
 [Also arriving with schemaVersion "3.2": Allowed values of Variables](#also-arriving-with-schemaversion-32-allowed-values-of-variables)  
@@ -35,7 +35,7 @@ rules; use this one to understand why the format looks the way it does and where
 piece in the editor.
 
 Every screenshot in this document was taken from one of the five example files in
-[`../../more_examples/XML_stackup_format_examples/`](../../more_examples/XML_stackup_format_examples/),
+[`examples/`](../examples/),
 which walk through the same generations as real, loadable XML files (`01_...` through `05_...`,
 plus a `README.md` covering the same ground from the XML side rather than the GUI side). Open any
 of them yourself in the Stackup Editor to follow along.
@@ -142,65 +142,25 @@ copied literal with a named reference to where the value actually lives.
 Once a stackup's dimensions live in `<Variables>` instead of scattered literals, a model
 `.py` script can override any of them at run time — no XML edit needed for something as
 routine as sweeping the substrate thickness or the air box height between runs.
-`read_substrate()`/`parse_substrate()` in `util_stackup_reader.py` take an optional
+`read_substrate()` and `parse_substrate()` take an optional
 `variable_overrides` dict, applied to the file's `<Variables>` before anything else is
 resolved.
 
-This mechanism is identical in both workflow repos — `gds2palace_ihp_sg13g2` and
-`openems_ihp_sg13g2`. 
-
 An override key must name a `<Variable>` that actually exists in the file's
-`<Variables>` section — an unknown name is an error (`read_substrate()` prints an error
-and exits), so a typo or a stale override left over from a renamed variable fails fast
+`<Variables>` section — an unknown name is an error (`StackupError`), so a typo or a stale override left over from a renamed variable fails fast
 instead of silently doing nothing.
 
-### gds2palace
-
 ```python
-XML_filename = "SG13G2_resistors_200um.xml"          # stackup
+import simstackup
 
-# override the "total_thickness" <Variable> from XML_filename, in microns.
-# Set to None to use the value declared in XML_filename as-is.
-total_thickness = 300
-air_thickness = 50
-
-variable_overrides = {}
-if total_thickness is not None:
-    variable_overrides['total_thickness'] = total_thickness
-if air_thickness is not None:
-    variable_overrides['air_thickness'] = air_thickness
-
-materials_list, dielectrics_list, metals_list = stackup_reader.read_substrate(
-    XML_filename, variable_overrides=variable_overrides)
-```
-
-### openEMS
-
-The openEMS flow calls the very same function, only the surrounding import (`from modules import
-*` instead of `from gds2palace import *`) differs:
-
-```python
-XML_filename = "SG13G2_resistors_200um.xml"          # stackup
-
-# override the "total_thickness" <Variable> from XML_filename, in microns.
-# Set to None to use the value declared in XML_filename as-is.
-total_thickness = 50
-air_thickness = 20
-
-variable_overrides = {}
-if total_thickness is not None:
-    variable_overrides['total_thickness'] = total_thickness
-if air_thickness is not None:
-    variable_overrides['air_thickness'] = air_thickness
-
-materials_list, dielectrics_list, metals_list = stackup_reader.read_substrate(
-    XML_filename, variable_overrides=variable_overrides)
+materials_list, dielectrics_list, metals_list = simstackup.read_substrate(
+    "SG13G2_resistors_200um.xml", variable_overrides={"total_thickness": 300, "air_thickness": 50})   # um
 ```
 
 The override isn't limited to numeric variables — a string-typed `<Variable>` (like
 `thermal_table_choice` from file 04, see below) overrides the same way, just with a
 string value in the dict instead of a number. See
-[`../../more_examples/XML_stackup_format_examples/README.md`](../../more_examples/XML_stackup_format_examples/README.md#using-variable_overrides-from-a-gds2palace-model-script)
+[`examples/README.md`](../examples/README.md#using-variable_overrides-from-a-script)
 for that variant end to end.
 
 ## Also arriving with schemaVersion "3.0": Derived Layers
@@ -289,7 +249,7 @@ a die in mold compound on a laminate:
 (empty, i.e. 0), so the die keeps the overlap: the mold fills the space around and above it,
 and nobody has to compute its pieces. Change the die size in the layout, and the mold follows.
 
-![](../userguide_md_format/images/priority_a_mold.png)
+![](images/priority_a_mold.png)
 
 The Layers tab has the same column (gray for sheets, which aren't volumes). Priority only
 compares dielectrics among themselves and metals among themselves; a metal always wins over a
@@ -363,7 +323,7 @@ model", as before. The operands of a derived layer are written as `68/20`. The r
 ## Trying it yourself
 
 The example files in
-[`../../more_examples/XML_stackup_format_examples/`](../../more_examples/XML_stackup_format_examples/)
+[`examples/`](../examples/)
 correspond exactly to the generations in this document. `01_...` (schemaVersion `"2.0"`) through
 `04_...` (schemaVersion `"3.1"`, full featureset) describe the same, physically identical
 IHP SG13G2 stackup at every step, so the differences you see between them are only ever the

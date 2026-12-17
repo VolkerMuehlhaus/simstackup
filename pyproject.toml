@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "simstackup"
+dynamic = ["version"]
+description = "Reader and writer for XML stackup files of chip processes, for EM and thermal simulation tools"
+authors = [{ name = "Volker Muehlhaus", email = "volker@muehlhaus.com" }]
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = []
+
+[tool.setuptools.dynamic]
+version = { attr = "simstackup.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

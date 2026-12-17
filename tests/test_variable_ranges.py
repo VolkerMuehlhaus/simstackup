@@ -1,12 +1,10 @@
 """Allowed values of stackup <Variable>s (stackup reader 1.11.0, schemaVersion 3.2): Min/Max (numbers or "="
 expressions), List ("a;b;c"), Step (positive, not enforced), Description. A value outside them, from the file or
 from variable_overrides, stops with an error.
-
-    python -m pytest tests/test_variable_ranges.py
 """
 import pytest
 
-from gds2palace import stackup_reader
+from simstackup import StackupError, reader
 
 VARIABLES = '''
     <Variable Name="total_thickness" Value="200" Min="25" Max="750" Step="5" Description="chip thickness, um" />
@@ -29,7 +27,7 @@ def read(tmp_path, overrides=None, extra=""):
 </Stackup>'''
     path = tmp_path / "stackup.xml"
     path.write_text(xml, encoding="utf-8")
-    return stackup_reader.read_substrate(str(path), variable_overrides=overrides)
+    return reader.read_substrate(str(path), variable_overrides=overrides)
 
 
 def variables_of(tmp_path, overrides=None, extra=""):
@@ -37,9 +35,9 @@ def variables_of(tmp_path, overrides=None, extra=""):
     read(tmp_path, overrides, extra)
     import xml.etree.ElementTree as ET
     root = ET.parse(str(tmp_path / "stackup.xml")).getroot()
-    variables = stackup_reader.variables_list()
+    variables = reader.variables_list()
     for data in root.iter("Variable"):
-        variables.append(stackup_reader.variable(data))
+        variables.append(reader.variable(data))
     variables.apply_overrides(overrides)
     variables.resolve_all()
     variables.check_allowed_values()
@@ -75,13 +73,13 @@ def test_allowed_overrides(tmp_path, overrides):
     {"table_choice": "Si_c"},
 ])
 def test_overrides_outside_stop(tmp_path, overrides):
-    with pytest.raises(SystemExit):
+    with pytest.raises(StackupError):
         read(tmp_path, overrides)
 
 
 def test_computed_variable_is_checked(tmp_path):
     # a computed variable is checked too: b2 = 18 - 20 = -2 is below its Min
-    with pytest.raises(SystemExit):
+    with pytest.raises(StackupError):
         read(tmp_path, extra='<Variable Name="t2" Value="18" /><Variable Name="b2" Value="=t2 - 20" Min="0" />')
 
 
@@ -93,5 +91,5 @@ def test_computed_variable_is_checked(tmp_path):
     '<Variable Name="x" Value="1" Max="=undefined_name" />',
 ])
 def test_invalid_definitions_stop(tmp_path, extra):
-    with pytest.raises(SystemExit):
+    with pytest.raises(StackupError):
         read(tmp_path, extra=extra)

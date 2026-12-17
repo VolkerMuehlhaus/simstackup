@@ -1,101 +1,39 @@
+# Copyright 2025-2026 Volker Muehlhaus
 #
-# Copyright 2025 Volker Muehlhaus and IHP PDK Authors
-#
-# Licensed under the GNU General Public License, Version 3.0 (the "License");
+# Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
 #
-#    https://www.gnu.org/licenses/gpl-3.0
+#    http://www.apache.org/licenses/LICENSE-2.0
 #
 # Unless required by applicable law or agreed to in writing, software
 # distributed under the License is distributed on an "AS IS" BASIS,
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-#
-########################################################################
 
+"""Read a stackup XML file into materials, dielectrics and drawn layers with absolute z positions.
 
-# Read XML file with SG13G2 stackup
+    from simstackup import read_substrate
+    materials, dielectrics, layers = read_substrate("stackup.xml")
 
-# File history: 
-# Initial version 20 Nov 2024  Volker Muehlhaus 
-# Added support for sheet resistance 07 Oct 2025 Volker Muehlhaus 
-# Added docstrings 
-# 20 Nov 2025: added functionality to get relative positions between metals
-# 10 Aug 2026: added derived layer option
-# 10 Aug 2026: added Oversize option for derived layers (grow/shrink outline)
-# 15 Aug 2026: added Reference/ReferenceEdge option for reference-relative Layer positioning
-# 15 Aug 2026: added Reference/ReferenceEdge option for reference-relative Dielectric positioning
-# 15 Aug 2026: fixed register_metals_inside() to register a metal by its zmin alone, so a
-#              metal whose zmax overflows past its own dielectric (e.g. via Reference) is
-#              still registered somewhere instead of silently dropped from metals_inside
-# 15 Aug 2026: added a schemaVersion check - prints a warning (does not abort) when a
-#              stackup file declares a schemaVersion newer than SUPPORTED_SCHEMA_VERSION
-# 16 Aug 2026: fixed register_metals_inside() to compare zmin/zmax with a small epsilon
-#              tolerance, so floating-point noise between two independently-accumulated
-#              z values that represent the same physical boundary can no longer misassign
-#              a boundary-sitting metal (zero real overlap) to the dielectric below it
-# 18 Aug 2026: added <Variables>/<Variable> and "="-prefixed expression support, usable in
-#              any attribute value anywhere in the file (Materials, Dielectrics, Layers,
-#              Substrate, DerivedLayers, Tables) - see doc/XML_stackup_format section
-#              "<Variables>"; bumped schema to "3.1"
-# 18 Aug 2026: added variable_overrides parameter to read_substrate()/parse_substrate(), so
-#              an external caller (e.g. a parametric sweep script) can override a <Variable>'s
-#              value without editing the XML file - see variables_list.apply_overrides()
-# 18 Aug 2026: made the "variables" argument optional (default None -> empty variables_list)
-#              on stackup_material/dielectric_layer/metal_layer/derived_layer/thermal_table,
-#              so a caller built before <Variables> existed (e.g. setupEM's stackup_editor.py,
-#              which constructs these directly rather than via parse_substrate()) keeps working
-#              unchanged for ordinary files, instead of every call raising TypeError outright
-# 12 Sep 2026: added a built-in default "AIR" material (Permittivity=1.0, matching the
-#              convention already used across example stackup files) so a <Dielectric>/<Layer>
-#              can reference Material="AIR" without a <Material Name="AIR"> entry in the file;
-#              an explicit user-defined <Material Name="AIR"> still overrides it
-# 12 Sep 2026: added the reserved "PEC" material name - Layer Material="PEC" is now valid on
-#              conductor/via/sheet layers without any matching <Materials> entry; see
-#              get_material_from_layer_or_dielectric_name() in util_simulation_setup.py for
-#              where the reserved name is resolved into each solver's ideal-conductor construct
-# 18 Sep 2026: added dielectric_layers_list.find_missing_chiplet_boundaries()/
-#              find_missing_chiplet_boundary_warnings(): once a stackup branches into
-#              multiple chiplets, gds2palace needs an explicit Boundary= on both the shared
-#              branch point and each chiplet's own root Dielectric - unlike a single-chiplet
-#              stackup, there's no longer a single "whole GDS extent" fallback that means
-#              anything for either side of the branch
-# 02 Oct 2026: read_substrate() stores the file name as metals_list.xml_filename (None if the
-#              list was built some other way), so solver setup errors can name the stackup file
-# 22 Nov 2026: 1.10.0: a Layer with equal Zmin and Zmax becomes a sheet when the numbers are equal,
-#              also if written differently ("0.4" and "0.40"); a negative <Substrate Offset> shifts the
-#              Layers down instead of being ignored; Table points are sorted by temperature, two points
-#              at the same temperature stop with an error; two Layers with the same Name stop with an
-#              error (Reference and target layer lookups use the name)
-# 25 Nov 2026: 1.11.0: direction-dependent thermal conductivity: ThermalConductivity.xy / .z and
-#              ThermalConductivityTable.xy / .z override the plain attributes for the lateral (x, y) and
-#              vertical (z) direction (stackup_material.thermal_xyz); other direction suffixes stop with
-#              an error; Priority on <Dielectric> and <Layer> (resolve_priority(), .priority): where
-#              volumes overlap, the higher one wins; Min/Max/Step/List/Description on <Variable>:
-#              allowed values, checked for the file's values and overrides
-#              (variables_list.check_allowed_values()); Datatype on <Layer> and <Operand>,
-#              BoundaryDatatype on <Dielectric>: such a layer is read from that GDS datatype and gets a
-#              layer id that holds number and datatype (layer_id(), split_layer_id(), layer_text(),
-#              metal_layer.gds_layernum / .datatype, metal_layers_list.get_layer_datatypes()); schema "3.2"
-# 26 Nov 2026: 1.11.1: read_substrate() warns about attributes and elements it does not know (a
-#              misspelled Datatype or Priority was ignored without a message) and names the closest
-#              known one (check_unknown_names(), KNOWN_ATTRIBUTES);
-#              dielectric_layers_list.find_priority_overlap_pairs() for the Stackup Preview
+A file that can't be read raises StackupError, with the reason as its text. A file that can be read but has something
+in it that this version doesn't know gives a StackupWarning. The format is described in doc/XML_stackup_format.md.
+"""
 
-__version__ = "1.11.1"
-
-import os
-import math
 import ast
-import operator
 import difflib
+import math
+import operator
+import os
+import warnings
 import xml.etree.ElementTree
+
+from .messages import StackupError, StackupWarning
 
 # Highest <Stackup schemaVersion="..."> this reader understands. schemaVersion is otherwise
 # informational only (nothing here branches on it) - this is used solely to warn when a file
-# was written by a newer gds2palace than the one doing the reading, since such a file may use
+# needs a newer reader than this one, since such a file may use
 # attributes this version of the reader doesn't know about yet. Bump this whenever a schema
 # change actually needs a newer reader to be interpreted correctly (e.g. Reference/
 # ReferenceEdge bumped the format to "3.0"; <Variables>/"=" expressions bumped it to "3.1";
@@ -103,8 +41,8 @@ import xml.etree.ElementTree
 SUPPORTED_SCHEMA_VERSION = "3.2"
 
 # Reserved Layer Material="..." name for an ideal conductor. Recognized case-insensitively
-# directly on metal_layer.material by util_simulation_setup.py/util_elmer.py, bypassing
-# stackup_materials_list.get_by_name() entirely - it is valid on a conductor/via/sheet layer
+# by the simulation programs directly on metal_layer.material, without
+# stackup_materials_list.get_by_name() - it is valid on a conductor/via/sheet layer
 # with no matching <Material> entry in <Materials> at all.
 PEC_MATERIAL_NAME = "PEC"
 
@@ -121,7 +59,7 @@ DEFAULT_AIR_MATERIAL_ATTRIBUTES = {
 }
 
 
-def _parse_schema_version (version_string):
+def parse_schema_version (version_string):
   """Parse a schemaVersion string like "3.0" into a tuple of ints for numeric comparison
      (plain string comparison would wrongly rank "10.0" below "9.0").
   Args:
@@ -138,21 +76,18 @@ def _parse_schema_version (version_string):
 
 
 def check_schema_version (substrate_root):
-  """Warn (print only, does not raise/exit) if substrate_root's schemaVersion is newer than
-     SUPPORTED_SCHEMA_VERSION - such a file may have been written with a newer gds2palace
-     and could use attributes this reader doesn't understand yet. Silently does nothing if
-     schemaVersion is missing or doesn't parse as a dotted-number version.
+  """Give a StackupWarning if the file's schemaVersion is newer than SUPPORTED_SCHEMA_VERSION: it may use
+     attributes that this reader doesn't know yet. No warning if schemaVersion is missing or is no version number.
   Args:
       substrate_root (xml.etree.ElementTree.Element): root <Stackup> element
   """
   file_version = substrate_root.get("schemaVersion")
-  file_tuple = _parse_schema_version(file_version)
-  supported_tuple = _parse_schema_version(SUPPORTED_SCHEMA_VERSION)
-  if file_tuple is not None and supported_tuple is not None and file_tuple > supported_tuple:
-    print(f'WARNING: This stackup file has schemaVersion="{file_version}", newer than '
-          f'schemaVersion="{SUPPORTED_SCHEMA_VERSION}" supported by this version of '
-          f'gds2palace (util_stackup_reader.py {__version__}). It may use attributes this '
-          f'reader does not understand yet - consider upgrading gds2palace.')
+  file_tuple = parse_schema_version(file_version)
+  if file_tuple is not None and file_tuple > parse_schema_version(SUPPORTED_SCHEMA_VERSION):
+    warnings.warn(f'this stackup file has schemaVersion="{file_version}", this reader supports versions up to '
+                  f'"{SUPPORTED_SCHEMA_VERSION}". The file may have attributes that are not used. Is there a newer '
+                  'version of simstackup?', StackupWarning, stacklevel=3)
+
 
 # The attributes this reader knows, per element. Anything else in a file is not used: check_unknown_names()
 # warns about it. Attributes with a direction suffix (ThermalConductivity.z) are checked by
@@ -218,13 +153,13 @@ def find_unknown_names (substrate_root):
 
 
 def check_unknown_names (substrate_root):
-  """Print a warning for each attribute or element that this reader does not use (find_unknown_names()).
-     Does not stop: a file may carry extra attributes of another tool."""
+  """Give a StackupWarning for each attribute or element that this reader does not use (find_unknown_names()).
+     This is no error: a file may have extra attributes of another tool."""
   for message in find_unknown_names(substrate_root):
-    print('WARNING: stackup file, ' + message)
+    warnings.warn(message, StackupWarning, stacklevel=3)
 
 
-def _make_comment_preserving_parser():
+def comment_preserving_parser():
   """XML parser that keeps <!-- comments --> as Comment nodes in the tree, instead of
      silently dropping them (the default xml.etree behavior). Needed so that editors
      which load, edit, and save a stackup file back to disk don't lose comments that
@@ -249,7 +184,7 @@ _ALLOWED_BINOPS = {
   ast.Sub: operator.sub,
   ast.Mult: operator.mul,
   ast.Div: operator.truediv,
-  ast.Pow: operator.pow,
+  ast.Pow: lambda a, b: math.pow(a, b),    # as float: a large power of whole numbers could take for ever
 }
 
 _ALLOWED_UNARYOPS = {
@@ -258,15 +193,15 @@ _ALLOWED_UNARYOPS = {
 }
 
 
-class _ExpressionError (Exception):
+class ExpressionError (Exception):
   """A "="-expression is not syntactically valid, or uses syntax outside the restricted
      grammar (e.g. a function call), or mixes a string-typed variable into arithmetic.
-     Callers catch this to add file/attribute context before print+exit(1).
+     Callers catch this and raise StackupError with the element and attribute.
   """
   pass
 
 
-class _UndefinedVariableError (Exception):
+class UndefinedVariableError (Exception):
   """A "="-expression's ast.Name node isn't in the values dict passed to evaluation. Raised
      both for a genuinely undefined variable name and (during variables_list.resolve_all()'s
      dependency worklist) for a variable that exists but isn't resolved yet - the two cases
@@ -277,7 +212,7 @@ class _UndefinedVariableError (Exception):
     self.name = name
 
 
-def _expression_names (expr_str):
+def expression_names (expr_str):
   """Parse a "="-expression's body (leading "=" already stripped) and return the set of bare
      identifier names it references, without evaluating it. Used by variable dependency
      resolution to check readiness before actually evaluating.
@@ -286,12 +221,12 @@ def _expression_names (expr_str):
   Returns:
       set of string: variable names referenced in the expression
   Raises:
-      _ExpressionError: if expr_str is not syntactically a valid expression
+      ExpressionError: if expr_str is not syntactically a valid expression
   """
   try:
     tree = ast.parse(expr_str, mode="eval")
   except SyntaxError as e:
-    raise _ExpressionError(str(e))
+    raise ExpressionError(str(e))
   return {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
 
 
@@ -303,8 +238,8 @@ def _eval_expression_ast (node, values):
   Returns:
       float or str
   Raises:
-      _ExpressionError: disallowed syntax, or a string value used in arithmetic
-      _UndefinedVariableError: a Name node not present in `values`
+      ExpressionError: disallowed syntax, or a string value used in arithmetic
+      UndefinedVariableError: a Name node not present in `values`
   """
   if isinstance(node, ast.Expression):
     return _eval_expression_ast(node.body, values)
@@ -312,20 +247,23 @@ def _eval_expression_ast (node, values):
     return node.value
   if isinstance(node, ast.Name):
     if node.id not in values:
-      raise _UndefinedVariableError(node.id)
+      raise UndefinedVariableError(node.id)
     return values[node.id]
   if isinstance(node, ast.BinOp) and type(node.op) in _ALLOWED_BINOPS:
     left = _eval_expression_ast(node.left, values)
     right = _eval_expression_ast(node.right, values)
     if isinstance(left, str) or isinstance(right, str):
-      raise _ExpressionError('a string-typed variable cannot be used in arithmetic')
-    return _ALLOWED_BINOPS[type(node.op)](left, right)
+      raise ExpressionError('a string-typed variable cannot be used in arithmetic')
+    try:
+      return _ALLOWED_BINOPS[type(node.op)](left, right)
+    except (ArithmeticError, ValueError) as e:
+      raise ExpressionError(str(e)) from None
   if isinstance(node, ast.UnaryOp) and type(node.op) in _ALLOWED_UNARYOPS:
     operand = _eval_expression_ast(node.operand, values)
     if isinstance(operand, str):
-      raise _ExpressionError('a string-typed variable cannot be used in arithmetic')
+      raise ExpressionError('a string-typed variable cannot be used in arithmetic')
     return _ALLOWED_UNARYOPS[type(node.op)](operand)
-  raise _ExpressionError('unsupported syntax (only +,-,*,/,**, unary +/-, parentheses, '
+  raise ExpressionError('unsupported syntax (only +,-,*,/,**, unary +/-, parentheses, '
                           'numbers, strings, and variable names are allowed)')
 
 
@@ -338,12 +276,12 @@ def _eval_expression (expr_str, values):
   Returns:
       float or str: the expression result
   Raises:
-      _ExpressionError, _UndefinedVariableError
+      ExpressionError, UndefinedVariableError
   """
   try:
     tree = ast.parse(expr_str, mode="eval")
   except SyntaxError as e:
-    raise _ExpressionError(str(e))
+    raise ExpressionError(str(e))
   return _eval_expression_ast(tree, values)
 
 
@@ -373,6 +311,11 @@ def _same_number (a, b):
     return a == b
 
 
+def element_label (data):
+  """An element as it is named in messages, e.g. <Layer Name="Metal1">."""
+  return f'<{data.tag} Name="{data.get("Name")}">' if data.get("Name") is not None else f'<{data.tag}>'
+
+
 def resolve_attr (data, key, default, variables):
   """Return an attribute's value: `default` if the attribute is absent, the raw string
      unchanged if it's a plain literal, or the result of evaluating a "="-prefixed expression
@@ -397,13 +340,37 @@ def resolve_attr (data, key, default, variables):
     return raw
   try:
     result = _eval_expression(raw[1:], variables.as_dict())
-  except _UndefinedVariableError as e:
-    print('ERROR: attribute ', key, '="', raw, '" references undefined variable "', e.name, '"')
-    exit(1)
-  except _ExpressionError as e:
-    print('ERROR: attribute ', key, '="', raw, '" is an invalid expression: ', str(e))
-    exit(1)
+  except UndefinedVariableError as e:
+    raise StackupError(f'{element_label(data)}: attribute {key}="{raw}" references undefined variable "{e.name}"') from None
+  except ExpressionError as e:
+    raise StackupError(f'{element_label(data)}: attribute {key}="{raw}" is an invalid expression: {e}') from None
   return str(result) if isinstance(result, (int, float)) else result
+
+
+def resolve_required (data, key, variables):
+  """Like resolve_attr(), for an attribute that the element must have."""
+  value = resolve_attr(data, key, None, variables)
+  if value is None or value == "":
+    raise StackupError(f'{element_label(data)}: attribute {key} is missing')
+  return value
+
+
+def resolve_number (data, key, default, variables):
+  """Like resolve_attr(), for a number. Without a default (None), the element must have the attribute.
+  Returns:
+      float
+  """
+  value = resolve_attr(data, key, default, variables)
+  if value is None:
+    raise StackupError(f'{element_label(data)}: attribute {key} is missing')
+  try:
+    number = float(value)
+    if math.isnan(number):
+      raise ValueError
+    return number
+  except (TypeError, ValueError):
+    hint = f'. Did you mean "={value}"?' if variables.get_by_name(value) is not None else ''
+    raise StackupError(f'{element_label(data)}: {key}="{value}" is not a number{hint}') from None
 
 
 def resolve_int_attr (data, key, variables):
@@ -426,13 +393,12 @@ def resolve_int_attr (data, key, variables):
     return None
   try:
     numeric_value = float(resolved)
-  except (TypeError, ValueError):
-    print('ERROR: attribute ', key, '="', resolved, '" must be a GDSII layer number (integer)')
-    exit(1)
-  if numeric_value != int(numeric_value):
-    print('ERROR: attribute ', key, '="', resolved, '" evaluates to ', numeric_value,
-          ', which is not a whole number - GDSII layer numbers must be integers')
-    exit(1)
+    whole = numeric_value == int(numeric_value)
+  except (TypeError, ValueError, OverflowError):
+    raise StackupError(f'{element_label(data)}: attribute {key}="{resolved}" must be a GDSII layer number (integer)') from None
+  if not whole:
+    raise StackupError(f'{element_label(data)}: attribute {key}="{resolved}" evaluates to {numeric_value}, which is not a whole number - '
+                       'GDSII layer numbers must be integers')
   return str(int(numeric_value))
 
 
@@ -477,14 +443,12 @@ def resolve_layer_id (data, key, datatype_key, variables):
   datatype = resolve_int_attr(data, datatype_key, variables)
   if number is None:
     if datatype is not None:
-      print(f'ERROR: "{data.get("Name")}": {datatype_key} needs {key}')
-      exit(1)
+      raise StackupError(f'{element_label(data)}: {datatype_key} needs {key}')
     return None
   if datatype is None:
     return number
   if not 0 <= int(datatype) < LAYER_ID_FACTOR or not 0 <= int(number) < LAYER_ID_FACTOR:
-    print(f'ERROR: "{data.get("Name")}": {key}="{number}" {datatype_key}="{datatype}" is not a valid GDS layer/datatype')
-    exit(1)
+    raise StackupError(f'{element_label(data)}: {key}="{number}" {datatype_key}="{datatype}" is not a valid GDS layer/datatype')
   return str(layer_id(number, datatype))
 
 
@@ -499,12 +463,11 @@ def resolve_priority (data, variables):
     return 0
   try:
     value = float(resolved)
-  except (TypeError, ValueError):
-    print(f'ERROR: "{data.get("Name")}": Priority="{resolved}" must be a whole number')
-    exit(1)
-  if value != int(value):
-    print(f'ERROR: "{data.get("Name")}": Priority="{resolved}" must be a whole number')
-    exit(1)
+    whole = value == int(value)
+  except (TypeError, ValueError, OverflowError):
+    raise StackupError(f'{element_label(data)}: Priority="{resolved}" must be a whole number') from None
+  if not whole:
+    raise StackupError(f'{element_label(data)}: Priority="{resolved}" must be a whole number')
   return int(value)
 
 
@@ -549,13 +512,11 @@ def check_directional_attrs (data, material_name):
       continue
     base, suffix = key.rsplit(".", 1)
     if base not in DIRECTIONAL_MATERIAL_ATTRIBUTES:
-      print(f'ERROR: Material "{material_name}": attribute {key} is not supported. Direction-dependent '
-            f'values are supported only for {" and ".join(DIRECTIONAL_MATERIAL_ATTRIBUTES)}.')
-      exit(1)
+      raise StackupError(f'Material "{material_name}": attribute {key} is not supported. Direction-dependent '
+                         f'values are supported only for {" and ".join(DIRECTIONAL_MATERIAL_ATTRIBUTES)}.')
     if suffix not in DIRECTION_SUFFIXES:
-      print(f'ERROR: Material "{material_name}": attribute {key} is not supported. Use {base}.xy '
-            f'(lateral, x and y) or {base}.z (vertical).')
-      exit(1)
+      raise StackupError(f'Material "{material_name}": attribute {key} is not supported. Use {base}.xy '
+                         f'(lateral, x and y) or {base}.z (vertical).')
 
 
 def _present (data, key):
@@ -574,7 +535,7 @@ def resolve_thermal_conductivity_xyz (data, material_name, variables):
   if base_table:
     base = thermal_conductivity_spec(table_name=base_table)
   else:
-    base = thermal_conductivity_spec(value=float(resolve_attr(data, "ThermalConductivity", 0, variables)))
+    base = thermal_conductivity_spec(value=resolve_number(data, "ThermalConductivity", 0, variables))
 
   specs = {}
   for suffix in DIRECTION_SUFFIXES:
@@ -582,13 +543,12 @@ def resolve_thermal_conductivity_xyz (data, material_name, variables):
     table_key = f"ThermalConductivityTable.{suffix}"
     has_value, has_table = _present(data, value_key), _present(data, table_key)
     if has_value and has_table:
-      print(f'ERROR: Material "{material_name}" has both {value_key} and {table_key}: '
-            f'give either a constant or a table for this direction.')
-      exit(1)
+      raise StackupError(f'Material "{material_name}" has both {value_key} and {table_key}: '
+                         f'give either a constant or a table for this direction.')
     if has_table:
       specs[suffix] = thermal_conductivity_spec(table_name=resolve_attr(data, table_key, "", variables))
     elif has_value:
-      specs[suffix] = thermal_conductivity_spec(value=float(resolve_attr(data, value_key, 0, variables)))
+      specs[suffix] = thermal_conductivity_spec(value=resolve_number(data, value_key, 0, variables))
     else:
       specs[suffix] = base
   return (specs["xy"], specs["xy"], specs["z"])
@@ -616,14 +576,16 @@ class variable:
           against it (a mismatch is an error). Plain literals have no dependency on other
           variables, so they're resolvable immediately.
     """
+    for key in ("Name", "Value"):
+      if not data.get(key):
+        raise StackupError(f'{element_label(data)}: attribute {key} is missing')
     self.name = data.get("Name")
     self.raw_value = data.get("Value")
 
     type_attr = data.get("Type")
-    self.declared_type = type_attr.lower() if type_attr is not None else None
+    self.declared_type = type_attr.lower() if type_attr else None
     if self.declared_type not in (None, "number", "string"):
-      print('ERROR: Variable ', self.name, ' has invalid Type="', type_attr, '", must be number or string')
-      exit(1)
+      raise StackupError(f'Variable {self.name} has invalid Type="{type_attr}", must be number or string')
 
     self.value = None      # set once resolved: float or str
     self.resolved = False
@@ -641,8 +603,7 @@ class variable:
     self.description = data.get("Description") or ""
     self.minimum = self.maximum = self.step = None   # resolved numbers, set by the check
     if self.list_values and (self.min_raw is not None or self.max_raw is not None):
-      print(f'ERROR: Variable "{self.name}" has both List and Min/Max: give a list or a range, not both')
-      exit(1)
+      raise StackupError(f'Variable "{self.name}" has both List and Min/Max: give a list or a range, not both')
     self.is_expression = isinstance(self.raw_value, str) and self.raw_value.startswith("=")
 
     if not self.is_expression:
@@ -656,8 +617,8 @@ class variable:
         try:
           self.value = float(self.raw_value)
         except (TypeError, ValueError):
-          print('ERROR: Variable ', self.name, ' declared Type="number" but Value="', self.raw_value, '" does not parse as a number')
-          exit(1)
+          raise StackupError(f'Variable {self.name} declared Type="number" but Value="{self.raw_value}" '
+                             'does not parse as a number') from None
       else:
         self.value = _infer_literal_value(self.raw_value)
       self.resolved = True
@@ -665,15 +626,14 @@ class variable:
 
   def _check_declared_type (self):
     """If Type was given explicitly, validate it against the actual evaluated type of an
-       expression-valued self.value; ERROR/exit(1) on mismatch. Only meaningful for
+       expression-valued self.value; StackupError on a mismatch. Only meaningful for
        expressions - a literal's Type already controlled parsing in __init__, so it can never
        mismatch by the time this would apply to one.
     """
     actual_type = "number" if isinstance(self.value, float) else "string"
     if self.declared_type is not None and self.declared_type != actual_type:
-      print('ERROR: Variable ', self.name, ' declared Type="', self.declared_type,
-            '" but Value evaluates to a ', actual_type)
-      exit(1)
+      raise StackupError(f'Variable {self.name} declared Type="{self.declared_type}" but Value evaluates to a '
+                         f'{actual_type}')
 
 
   def resolve (self, variables_list_):
@@ -686,14 +646,12 @@ class variable:
       return
     try:
       self.value = _eval_expression(self.raw_value[1:], variables_list_.as_dict())
-    except _UndefinedVariableError as e:
+    except UndefinedVariableError as e:
       # defensive: variables_list.resolve_all() is expected to only call resolve() once every
       # variable this one's expression references is itself already resolved
-      print('ERROR: Variable ', self.name, ' references variable "', e.name, '" which is not yet resolved')
-      exit(1)
-    except _ExpressionError as e:
-      print('ERROR: Variable ', self.name, ' has an invalid expression: ', str(e))
-      exit(1)
+      raise StackupError(f'Variable {self.name} references variable "{e.name}" which is not yet resolved') from None
+    except ExpressionError as e:
+      raise StackupError(f'Variable {self.name} has an invalid expression: {e}') from None
     self._check_declared_type()
     self.resolved = True
 
@@ -709,7 +667,10 @@ class variable:
         new_value: override value - a plain float/int for a numeric variable, or a str for a
           string-typed one
     """
-    self.value = new_value if isinstance(new_value, str) else float(new_value)
+    try:
+      self.value = new_value if isinstance(new_value, str) else float(new_value)
+    except (TypeError, ValueError):
+      raise StackupError(f'Variable "{self.name}": the override {new_value!r} is neither a number nor a text') from None
     self.resolved = True
     self.overridden = True
     self._check_declared_type()
@@ -786,7 +747,7 @@ class variables_list:
   def apply_overrides (self, overrides):
     """Apply externally supplied variable-value overrides (e.g. from a parametric sweep
        script), before resolve_all() runs. Every override key must name a <Variable> already
-       defined in the file - ERROR/exit(1) on an unknown name, so a typo in the override dict
+       defined in the file - StackupError on an unknown name, so a typo in the override dict
        is caught immediately instead of silently doing nothing or defining an unused variable.
     Args:
         overrides (dict): variable name -> plain override value (float/int/str) - see
@@ -797,8 +758,8 @@ class variables_list:
     for name, new_value in overrides.items():
       var = self.get_by_name(name)
       if var is None:
-        print('ERROR: variable_overrides references variable "', name, '" which is not defined in this stackup file')
-        exit(1)
+        raise StackupError(f'variable_overrides references variable "{name}" which is not defined in this stackup '
+                           'file')
       var.apply_override(new_value)
 
 
@@ -819,15 +780,13 @@ class variables_list:
 
       for var in remaining:
         try:
-          needed = _expression_names(var.raw_value[1:])
-        except _ExpressionError as e:
-          print('ERROR: Variable ', var.name, ' has an invalid expression: ', str(e))
-          exit(1)
+          needed = expression_names(var.raw_value[1:])
+        except ExpressionError as e:
+          raise StackupError(f'Variable {var.name} has an invalid expression: {e}') from None
 
         missing = [name for name in needed if self.get_by_name(name) is None]
         if missing:
-          print('ERROR: Variable ', var.name, ' references undefined variable(s): ', missing)
-          exit(1)
+          raise StackupError(f'Variable {var.name} references undefined variable(s): {missing}')
 
         pending = [name for name in needed if not self.get_by_name(name).resolved]
         if not pending:
@@ -838,27 +797,24 @@ class variables_list:
 
       if not progress:
         unresolved_names = [var.name for var in still_remaining]
-        print('ERROR: Circular reference among Variables: ', unresolved_names)
-        exit(1)
+        raise StackupError(f'Circular reference among Variables: {unresolved_names}')
 
       remaining = still_remaining
 
 
   def check_allowed_values (self):
     """Check every variable's resolved value (from the file or an override) against its Min/Max or
-       List: ERROR/exit(1) outside them. Min/Max may be "=" expressions of other variables. Run after
+       List: StackupError outside them. Min/Max may be "=" expressions of other variables. Run after
        resolve_all(). Step must be positive but is not enforced on the value."""
     values = self.as_dict()
 
     def number(var, key, raw):
       try:
         result = _eval_expression(raw[1:], values) if raw.startswith("=") else float(raw)
-      except (_ExpressionError, _UndefinedVariableError, ValueError) as e:
-        print(f'ERROR: Variable "{var.name}": {key}="{raw}" is not a number or a valid expression ({e})')
-        exit(1)
+      except (ExpressionError, UndefinedVariableError, ValueError) as e:
+        raise StackupError(f'Variable "{var.name}": {key}="{raw}" is not a number or a valid expression ({e})') from None
       if not isinstance(result, (int, float)):
-        print(f'ERROR: Variable "{var.name}": {key}="{raw}" must be a number')
-        exit(1)
+        raise StackupError(f'Variable "{var.name}": {key}="{raw}" must be a number')
       return float(result)
 
     for var in self.variables:
@@ -869,25 +825,21 @@ class variables_list:
           try:
             allowed = [float(o) for o in var.list_values]
           except ValueError:
-            print(f'ERROR: Variable "{var.name}": List="{";".join(var.list_values)}" must be numbers, like its value')
-            exit(1)
+            raise StackupError(f'Variable "{var.name}": List="{";".join(var.list_values)}" must be numbers, like its value') from None
           ok = any(abs(var.value - a) <= 1e-12 * max(1.0, abs(a)) for a in allowed)
         else:
           ok = var.value in var.list_values
         if not ok:
-          print(f'ERROR: Variable "{var.name}": {source}{shown} is not allowed, it must be one of '
-                f'{", ".join(var.list_values)}')
-          exit(1)
+          raise StackupError(f'Variable "{var.name}": {source}{shown} is not allowed, it must be one of '
+                             f'{", ".join(var.list_values)}')
       if var.min_raw is not None or var.max_raw is not None or var.step_raw is not None:
         if not isinstance(var.value, float):
-          print(f'ERROR: Variable "{var.name}": Min, Max and Step need a number, its value is {shown}')
-          exit(1)
+          raise StackupError(f'Variable "{var.name}": Min, Max and Step need a number, its value is {shown}')
         var.minimum = number(var, "Min", var.min_raw) if var.min_raw is not None else None
         var.maximum = number(var, "Max", var.max_raw) if var.max_raw is not None else None
         var.step = number(var, "Step", var.step_raw) if var.step_raw is not None else None
         if var.step is not None and var.step <= 0:
-          print(f'ERROR: Variable "{var.name}": Step="{var.step_raw}" must be positive')
-          exit(1)
+          raise StackupError(f'Variable "{var.name}": Step="{var.step_raw}" must be positive')
         below = var.minimum is not None and var.value < var.minimum
         above = var.maximum is not None and var.value > var.maximum
         if below or above:
@@ -897,8 +849,7 @@ class variables_list:
             limit = f"below its minimum {var.minimum:g}"
           else:
             limit = f"above its maximum {var.maximum:g}"
-          print(f'ERROR: Variable "{var.name}": {source}{shown} is {limit}')
-          exit(1)
+          raise StackupError(f'Variable "{var.name}": {source}{shown} is {limit}')
 
 
 # -------------------- material types ---------------------------
@@ -916,24 +867,24 @@ class stackup_material:
         variables (variables_list, optional): fully-resolved <Variables>, for resolving any
           "="-prefixed expression among this material's attributes. Defaults to an empty
           variables_list if omitted - fine for a file with no expressions; a caller that omits
-          this for a file that does use one gets a clear _UndefinedVariableError-driven message
+          this for a file that does use one gets a clear message
           instead of this constructor raising TypeError outright.
     """
     if variables is None:
       variables = variables_list()
 
 
-    self.name = resolve_attr(data, "Name", None, variables)
-    self.type = resolve_attr(data, "Type", None, variables).upper()
+    self.name = resolve_required(data, "Name", variables)
+    self.type = resolve_required(data, "Type", variables).upper()
 
-    self.eps   = float(resolve_attr(data, "Permittivity", 1, variables))
-    self.tand  = float(resolve_attr(data, "DielectricLossTangent", 0, variables))
-    self.sigma = float(resolve_attr(data, "Conductivity", 0, variables))
-    self.Rs    = float(resolve_attr(data, "Rs", 0, variables))
-    self.density = float(resolve_attr(data, "Density", 1, variables))
+    self.eps   = resolve_number(data, "Permittivity", 1, variables)
+    self.tand  = resolve_number(data, "DielectricLossTangent", 0, variables)
+    self.sigma = resolve_number(data, "Conductivity", 0, variables)
+    self.Rs    = resolve_number(data, "Rs", 0, variables)
+    self.density = resolve_number(data, "Density", 1, variables)
     self.color = resolve_attr(data, "Color", None, variables)  # no default here, will be handled later
 
-    self.thermalcond = float(resolve_attr(data, "ThermalConductivity", 0, variables))
+    self.thermalcond = resolve_number(data, "ThermalConductivity", 0, variables)
     self.thermaltablename = resolve_attr(data, "ThermalConductivityTable", "", variables)
     self.thermaltable = None
 
@@ -964,7 +915,7 @@ class stackup_material:
         string: String representation of stackup_material
     """
     # string representation 
-    mystr = '      Material Name=' + self.name + ' Type=' + self.type +' Permittivity=' + str(self.eps) + ' DielectricLossTangent=' +  str(self.tand) + ' Conductivity=' +  str(self.sigma) + ' ThermalConductivity=' +  str(self.thermalcond)  + ' Color = ' + self.color
+    mystr = '      Material Name=' + self.name + ' Type=' + self.type +' Permittivity=' + str(self.eps) + ' DielectricLossTangent=' +  str(self.tand) + ' Conductivity=' +  str(self.sigma) + ' ThermalConductivity=' +  str(self.thermalcond)  + ' Color = ' + str(self.color)
     return mystr
 
 
@@ -1030,8 +981,8 @@ class dielectric_layer:
     """
     if variables is None:
       variables = variables_list()
-    self.name = resolve_attr(data, "Name", None, variables)
-    self.material = resolve_attr(data, "Material", None, variables)
+    self.name = resolve_required(data, "Name", variables)
+    self.material = resolve_required(data, "Material", variables)
 
     self.reference = resolve_attr(data, "Reference", None, variables) or None
     self.reference_edge = resolve_attr(data, "ReferenceEdge", "Top", variables)
@@ -1047,14 +998,13 @@ class dielectric_layer:
       # Reference set: Zmin/Zmax (if given) are offsets from the reference edge. Unlike <Layer>,
       # both aren't required - Dielectrics keep Thickness as their primary size: Zmin defaults to
       # 0 (start right at the reference edge, the common case) and Zmax defaults to Zmin+Thickness.
-      self.offset_zmin = float(zmin_attr) if zmin_attr is not None else 0.0
+      self.offset_zmin = resolve_number(data, "Zmin", None, variables) if zmin_attr is not None else 0.0
       if zmax_attr is not None:
-        self.offset_zmax = float(zmax_attr)
+        self.offset_zmax = resolve_number(data, "Zmax", None, variables)
       elif thickness_attr is not None:
-        self.offset_zmax = self.offset_zmin + float(thickness_attr)
+        self.offset_zmax = self.offset_zmin + resolve_number(data, "Thickness", None, variables)
       else:
-        print('ERROR: Dielectric ', self.name, ' has Reference set but neither Zmax nor Thickness to size it')
-        exit(1)
+        raise StackupError(f'Dielectric {self.name} has Reference set but neither Zmax nor Thickness to size it')
       self.zmin = None
       self.zmax = None
       self.thickness = None  # set once resolved
@@ -1062,8 +1012,8 @@ class dielectric_layer:
       self.resolved = False
     elif not (zmin_attr is None or zmax_attr is None):
       # we have a valid absolute position, use that instead of stacking everything one after another
-      self.zmin = float(zmin_attr)
-      self.zmax = float(zmax_attr)
+      self.zmin = resolve_number(data, "Zmin", None, variables)
+      self.zmax = resolve_number(data, "Zmax", None, variables)
       self.thickness = self.zmax - self.zmin
       self.absolute_zpos = True
       self.resolved = True
@@ -1074,7 +1024,7 @@ class dielectric_layer:
       # (see _assign_implicit_references()), resolved the same way as an explicit Reference.
       self.zmin = None
       self.zmax = None
-      self.thickness  = float(thickness_attr)
+      self.thickness  = resolve_number(data, "Thickness", None, variables)
       self.absolute_zpos = False
       self.resolved = False
       # offsets for resolve(): used as-is if _assign_implicit_references() later gives this
@@ -1108,19 +1058,18 @@ class dielectric_layer:
     else:
       target = dielectrics_list.get_by_name(self.reference)
       if target is None:
-        print('ERROR: Dielectric ', self.name, ' has Reference="', self.reference, '" which matches no Dielectric')
-        exit(1)
+        raise StackupError(f'Dielectric {self.name} has Reference="{self.reference}" which matches no Dielectric')
 
       edge = (self.reference_edge or "Top").upper()
       if edge not in ("TOP", "BOTTOM"):
-        print('ERROR: Dielectric ', self.name, ' has invalid ReferenceEdge="', self.reference_edge, '", must be Top or Bottom')
-        exit(1)
+        raise StackupError(f'Dielectric {self.name} has invalid ReferenceEdge="{self.reference_edge}", must be Top '
+                           'or Bottom')
 
       if not target.resolved:
         # defensive: caller (dielectric_layers_list.resolve_references) is expected to only
         # call resolve() once a Reference target is already resolved
-        print('ERROR: Dielectric ', self.name, ' references Dielectric "', self.reference, '" which is not yet resolved')
-        exit(1)
+        raise StackupError(f'Dielectric {self.name} references Dielectric "{self.reference}" which is not yet '
+                           'resolved')
       base = target.zmax if edge == "TOP" else target.zmin
 
     self.zmin = base + self.offset_zmin
@@ -1232,8 +1181,7 @@ class dielectric_layers_list:
 
       if not progress:
         unresolved_names = [dielectric.name for dielectric in still_remaining]
-        print('ERROR: Circular or unresolvable Reference in Dielectrics: ', unresolved_names)
-        exit(1)
+        raise StackupError(f'Circular or unresolvable Reference in Dielectrics: {unresolved_names}')
 
       remaining = still_remaining
 
@@ -1429,8 +1377,8 @@ class dielectric_layers_list:
        have one: each detected chiplet's branch point (the shared interposer Dielectric it
        references) and each chiplet's own root Dielectric (the one with
        Reference=<branch_point.name>). In a single-chiplet/non-chiplet stackup, Boundary is
-       genuinely optional (gds2palace can fall back to the whole GDS extent), but once a
-       stackup branches into multiple chiplets sharing one interposer, gds2palace needs an
+       genuinely optional (a program can fall back to the whole GDS extent), but once a
+       stackup branches into multiple chiplets sharing one interposer, the program needs an
        explicit Boundary on both sides of the branch to know which polygons belong to the
        shared base and which belong to each chiplet - there's no longer a single "whole GDS
        extent" that means anything. A branch point referenced by 2+ chiplets is only checked
@@ -1460,8 +1408,8 @@ class dielectric_layers_list:
     Returns:
         list of str: one warning per Dielectric missing a required Boundary=, empty if none
     """
-    return [f"Dielectric '{d.name}' has no Boundary= layer number - required for gds2palace "
-            f"to compute the correct bounding box once a stackup branches into chiplets"
+    return [f"Dielectric '{d.name}' has no Boundary= layer number - required "
+            f"for the correct bounding box once a stackup branches into chiplets"
             for d in self.find_missing_chiplet_boundaries()]
 
 
@@ -1475,7 +1423,7 @@ class dielectric_layers_list:
 
        This is read-only bookkeeping over already-resolved data (called after
        resolve_references() on both dielectrics and metals) - it does not change parsing or
-       resolution itself. Added for setupEM/setupThermal's chiplet-aware Stackup Preview
+       resolution itself. Added for a chiplet-aware stackup preview
        (VectorWidget/compute_stackup_layout() in setup_common.py).
 
        No new XML syntax: a Dielectric/Layer with no Reference at all is unambiguously
@@ -1624,15 +1572,16 @@ class metal_layer:
        """
     if variables is None:
       variables = variables_list()
-    self.name = resolve_attr(data, "Name", None, variables)
+    self.name = resolve_required(data, "Name", variables)
     # layernum identifies the layer everywhere. With a Datatype it is a layer id that holds both (see
     # layer_id()); gds_layernum and datatype are what is read from the layout
+    resolve_required(data, "Layer", variables)
     self.gds_layernum = resolve_int_attr(data, "Layer", variables)
     datatype = resolve_int_attr(data, "Datatype", variables)
     self.datatype = int(datatype) if datatype is not None else None
     self.layernum = resolve_layer_id(data, "Layer", "Datatype", variables)
-    self.type = resolve_attr(data, "Type", None, variables).upper()
-    self.material = resolve_attr(data, "Material", None, variables)
+    self.type = resolve_required(data, "Type", variables).upper()
+    self.material = resolve_required(data, "Material", variables)
 
     self.reference = resolve_attr(data, "Reference", None, variables) or None
     self.reference_edge = resolve_attr(data, "ReferenceEdge", "Top", variables)
@@ -1655,14 +1604,14 @@ class metal_layer:
 
     if self.reference:
       # Zmin/Zmax are offsets from the resolved Reference edge; actual zmin/zmax are set by resolve()
-      self.offset_zmin = float(zmin_attr)
-      self.offset_zmax = float(zmax_attr)
+      self.offset_zmin = resolve_number(data, "Zmin", None, variables)
+      self.offset_zmax = resolve_number(data, "Zmax", None, variables)
       self.zmin = None
       self.zmax = None
       self.resolved = False
     else:
-      self.zmin = float(zmin_attr)
-      self.zmax = float(zmax_attr)
+      self.zmin = resolve_number(data, "Zmin", None, variables)
+      self.zmax = resolve_number(data, "Zmax", None, variables)
       self.resolved = True
       self._finalize_type_flags()
 
@@ -1673,8 +1622,8 @@ class metal_layer:
        absolute-position layers, or from resolve() once a Reference-based layer's offsets are resolved.
     """
     if self.type == "SHEET" and not self.zmin==self.zmax:
-      print('ERROR: Layer ', self.name, ' is defined as sheet layer, but zmax is different from zmin. This is not valid!')
-      exit(1)
+      raise StackupError(f'Layer {self.name} is defined as sheet layer, but zmax is different from zmin. This is not '
+                         'valid!')
 
     self.thickness = self.zmax-self.zmin
     self.is_via = (self.type=="VIA")
@@ -1697,16 +1646,14 @@ class metal_layer:
     target_metal = metals_list.getbylayername(self.reference)
 
     if target_dielectric is not None and target_metal is not None:
-      print('ERROR: Layer ', self.name, ' has Reference="', self.reference, '" which is ambiguous - matches both a Dielectric and a Layer')
-      exit(1)
+      raise StackupError(f'Layer {self.name} has Reference="{self.reference}" which is ambiguous - matches both a '
+                         'Dielectric and a Layer')
     if target_dielectric is None and target_metal is None:
-      print('ERROR: Layer ', self.name, ' has Reference="', self.reference, '" which matches no Dielectric or Layer')
-      exit(1)
+      raise StackupError(f'Layer {self.name} has Reference="{self.reference}" which matches no Dielectric or Layer')
 
     edge = (self.reference_edge or "Top").upper()
     if edge not in ("TOP", "BOTTOM"):
-      print('ERROR: Layer ', self.name, ' has invalid ReferenceEdge="', self.reference_edge, '", must be Top or Bottom')
-      exit(1)
+      raise StackupError(f'Layer {self.name} has invalid ReferenceEdge="{self.reference_edge}", must be Top or Bottom')
 
     if target_dielectric is not None:
       base = target_dielectric.zmax if edge == "TOP" else target_dielectric.zmin
@@ -1714,8 +1661,7 @@ class metal_layer:
       if not target_metal.resolved:
         # defensive: caller (metal_layers_list.resolve_references) is expected to only call
         # resolve() once a Layer reference target is already resolved
-        print('ERROR: Layer ', self.name, ' references Layer "', self.reference, '" which is not yet resolved')
-        exit(1)
+        raise StackupError(f'Layer {self.name} references Layer "{self.reference}" which is not yet resolved')
       base = target_metal.zmax if edge == "TOP" else target_metal.zmin
 
     self.zmin = base + self.offset_zmin
@@ -1890,8 +1836,7 @@ class metal_layers_list:
 
       if not progress:
         unresolved_names = [metal.name for metal in still_remaining]
-        print('ERROR: Circular or unresolvable Reference in Layers: ', unresolved_names)
-        exit(1)
+        raise StackupError(f'Circular or unresolvable Reference in Layers: {unresolved_names}')
 
       remaining = still_remaining
 
@@ -1980,33 +1925,32 @@ class derived_layer:
     """
     if variables is None:
       variables = variables_list()
-    self.name = resolve_attr(data, "Name", None, variables)
+    self.name = resolve_required(data, "Name", variables)
+    resolve_required(data, "Layer", variables)
     self.layernum = resolve_int_attr(data, "Layer", variables)
 
     operation = resolve_attr(data, "Operation", None, variables)
     self.operation = operation.upper() if operation is not None else None
     if self.operation not in self.VALID_OPERATIONS:
-      print('ERROR: Derived layer ', self.name, ' has invalid Operation "', operation, '". Must be one of ', self.VALID_OPERATIONS)
-      exit(1)
+      raise StackupError(f'Derived layer {self.name} has invalid Operation "{operation}". Must be one of '
+                         f'{self.VALID_OPERATIONS}')
 
-    oversize = resolve_attr(data, "Oversize", None, variables)
-    self.oversize = float(oversize) if oversize is not None else 0.0
+    self.oversize = resolve_number(data, "Oversize", 0.0, variables)
 
     self.operands = []
     for operand in data.findall("Operand"):
       # a layer id with Datatype: that datatype of the layout, whatever the caller's datatype list says
+      resolve_required(operand, "Layer", variables)
       self.operands.append(resolve_layer_id(operand, "Layer", "Datatype", variables))
 
     if self.operation == "SIZE":
       if len(self.operands) != 1:
-        print('ERROR: Derived layer ', self.name, ' has Operation="SIZE", which needs exactly 1 Operand entry, found ', len(self.operands))
-        exit(1)
+        raise StackupError(f'Derived layer {self.name} has Operation="SIZE", which needs exactly 1 Operand entry, '
+                           f'found {len(self.operands)}')
       if self.oversize == 0:
-        print('ERROR: Derived layer ', self.name, ' has Operation="SIZE", which needs a non-zero Oversize value')
-        exit(1)
+        raise StackupError(f'Derived layer {self.name} has Operation="SIZE", which needs a non-zero Oversize value')
     elif len(self.operands) < 2:
-      print('ERROR: Derived layer ', self.name, ' needs at least 2 Operand entries, found ', len(self.operands))
-      exit(1)
+      raise StackupError(f'Derived layer {self.name} needs at least 2 Operand entries, found {len(self.operands)}')
 
 
   def __str__ (self):
@@ -2075,7 +2019,7 @@ class derived_layers_list:
     Returns:
         list of derived_layer: topologically sorted derived layers
     Raises:
-        SystemExit: if a circular or otherwise unresolvable dependency is detected
+        StackupError: if a circular or otherwise unresolvable dependency is detected
     """
 
     resolved = []
@@ -2098,8 +2042,7 @@ class derived_layers_list:
 
       if not progress:
         unresolved_names = [derived.name for derived in still_remaining]
-        print('ERROR: Circular or unresolved dependency in DerivedLayers: ', unresolved_names)
-        exit(1)
+        raise StackupError(f'Circular or unresolved dependency in DerivedLayers: {unresolved_names}')
 
       remaining = still_remaining
 
@@ -2112,12 +2055,12 @@ class thermal_table:
     def __init__(self, xml_data, variables=None):
         if variables is None:
             variables = variables_list()
-        self.name = resolve_attr(xml_data, "Name", None, variables)
+        self.name = resolve_required(xml_data, "Name", variables)
         self.points = []
 
         for point in xml_data.iter("Point"):
-            T = float(resolve_attr(point, "Temperature", None, variables))
-            k = float(resolve_attr(point, "Value", None, variables))
+            T = resolve_number(point, "Temperature", None, variables)
+            k = resolve_number(point, "Value", None, variables)
             self.points.append((T, k))
 
         # Elmer interpolates between neighbouring points, so they must be in ascending temperature
@@ -2125,8 +2068,7 @@ class thermal_table:
         temperatures = [T for T, _ in self.points]
         repeated = sorted({T for T in temperatures if temperatures.count(T) > 1})
         if repeated:
-            print('ERROR: <Table Name="', self.name, '"> has more than one <Point> at Temperature ', repeated)
-            exit(1)
+            raise StackupError(f'<Table Name="{self.name}"> has more than one <Point> at Temperature {repeated}')
 
 
 class thermal_tables_list(list):
@@ -2141,22 +2083,16 @@ class thermal_tables_list(list):
 
 GENERATOR_COMMENT_PREFIX = "Created/modified using the XML Stackup Editor in"
 DESCRIPTION_COMMENT_PREFIX = "File description:"
-_HEADER_SEPARATOR_TEXT = "=" * 60
-# duplicated (not imported) from util_stackup_writer.py deliberately: that module
-# is specific to the interactive XML editor, while this reader module is used by
-# the whole gds2palace pipeline and is meant to stay independent of it. Two formats
-# are recognized: the current one (generator stamp, separator, one comment per
-# description line with nothing prepended, closing separator) and the older one
-# (generator stamp, separator, a single comment prefixed with
-# DESCRIPTION_COMMENT_PREFIX holding the whole possibly-multi-line description) that
-# util_stackup_writer.py itself still reads for backward compatibility with files
-# saved before the format changed.
+HEADER_SEPARATOR_TEXT = "=" * 60
+# Two forms of the description block are read: today's (generator stamp, separator, one comment per line of the
+# description, separator) and the older one (generator stamp, separator, a single comment that starts with
+# DESCRIPTION_COMMENT_PREFIX). writer.stamp_header_comments() writes today's form.
 
 
 def read_file_description (XML_filename):
   """
   Read the free-text file description previously stamped by the XML Stackup Editor
-  (see util_stackup_writer.stamp_header_comments), if any. Cheap standalone lookup
+  (see writer.stamp_header_comments), if any. Cheap standalone lookup
   that does not build the full materials/dielectrics/metals object model.
   Args:
       XML_filename (string): filename of XML technology file
@@ -2167,7 +2103,7 @@ def read_file_description (XML_filename):
     return ""
 
   try:
-    root = xml.etree.ElementTree.parse(XML_filename, parser=_make_comment_preserving_parser()).getroot()
+    root = xml.etree.ElementTree.parse(XML_filename, parser=comment_preserving_parser()).getroot()
   except xml.etree.ElementTree.ParseError:
     return ""
 
@@ -2176,13 +2112,13 @@ def read_file_description (XML_filename):
       and children[0].tag is xml.etree.ElementTree.Comment
       and (children[0].text or "").strip().startswith(GENERATOR_COMMENT_PREFIX)
       and children[1].tag is xml.etree.ElementTree.Comment
-      and (children[1].text or "").strip() == _HEADER_SEPARATOR_TEXT):
+      and (children[1].text or "").strip() == HEADER_SEPARATOR_TEXT):
     lines = []
     for child in children[2:]:
       if child.tag is not xml.etree.ElementTree.Comment:
         break
       text = (child.text or "").strip()
-      if text == _HEADER_SEPARATOR_TEXT:
+      if text == HEADER_SEPARATOR_TEXT:
         return "\n".join(lines)
       lines.append(text)
     # no closing separator found - not a well-formed current-format block, fall
@@ -2209,27 +2145,22 @@ def read_substrate (XML_filename, variable_overrides=None):
         default) applies no overrides, leaving every variable exactly as the XML declares it.
   """
 
-  if os.path.isfile(XML_filename):
-    # print('Reading XML stackup  file:', XML_filename)
+  if not os.path.isfile(XML_filename):
+    raise StackupError(f'stackup file not found: {XML_filename}')
+  try:
+    substrate_root = xml.etree.ElementTree.parse(XML_filename, parser=comment_preserving_parser()).getroot()
+  except xml.etree.ElementTree.ParseError as e:
+    raise StackupError(f'{XML_filename} is no valid XML file: {e}') from None
+  if substrate_root.tag != "Stackup":
+    raise StackupError(f'{XML_filename} is no stackup file: it starts with <{substrate_root.tag}> and not with <Stackup>')
 
-    # data source is *.subst XML file; comment-preserving parser so that callers who
-    # keep the parsed tree around for editing (e.g. a GUI editor) don't lose comments
-    substrate_tree = xml.etree.ElementTree.parse(XML_filename, parser=_make_comment_preserving_parser())
-    substrate_root = substrate_tree.getroot()
+  # checked here and not in parse_substrate(), which an editor calls again after every change
+  check_schema_version(substrate_root)
+  check_unknown_names(substrate_root)
 
-    # checked here (once per file load) rather than inside parse_substrate() itself, which
-    # is also called repeatedly for in-memory live-preview re-derivation (e.g. by a GUI
-    # editor on every edit) - that would otherwise reprint the same warning constantly
-    check_schema_version(substrate_root)
-    check_unknown_names(substrate_root)
-
-    materials_list, dielectrics_list, metals_list = parse_substrate(substrate_root, variable_overrides)
-    metals_list.xml_filename = XML_filename
-    return materials_list, dielectrics_list, metals_list
-
-  else:
-    print('XML stackup file not found: ', XML_filename)
-    exit(1)
+  materials_list, dielectrics_list, metals_list = parse_substrate(substrate_root, variable_overrides)
+  metals_list.xml_filename = XML_filename
+  return materials_list, dielectrics_list, metals_list
 
 
 def parse_substrate (substrate_root, variable_overrides=None):
@@ -2323,8 +2254,7 @@ def parse_substrate (substrate_root, variable_overrides=None):
   layer_names = [metal.name for metal in metals_list.metals if metal.name is not None]
   repeated_names = sorted({name for name in layer_names if layer_names.count(name) > 1})
   if repeated_names:
-    print('ERROR: more than one <Layer> with the same Name in stackup file: ', repeated_names)
-    exit(1)
+    raise StackupError(f'more than one <Layer> with the same Name in stackup file: {repeated_names}')
 
   # resolve Reference-based layers (offsets from a Dielectric or another Layer edge) into absolute zmin/zmax
   metals_list.resolve_references(dielectrics_list)
@@ -2352,27 +2282,24 @@ def parse_substrate (substrate_root, variable_overrides=None):
   derived_numbers = set(metals_list.derived_layers.getlayernumbers())
   for metal in metals_list.metals:
     if metal.datatype is not None and int(metal.gds_layernum) in derived_numbers:
-      print(f'ERROR: Layer "{metal.name}" has a Datatype, but its layer number {metal.gds_layernum} is a derived '
-            'layer: remove the Datatype')
-      exit(1)
+      raise StackupError(f'Layer "{metal.name}" has a Datatype, but its layer number {metal.gds_layernum} is a derived '
+                         'layer: remove the Datatype')
   for derived in metals_list.derived_layers.derived_layers:
     for operand in derived.operands:
       number, datatype = split_layer_id(operand)
       if datatype is not None and number in derived_numbers:
-        print(f'ERROR: DerivedLayer "{derived.name}": the Operand with Layer="{number}" is a derived layer '
-              'and can have no Datatype')
-        exit(1)
+        raise StackupError(f'DerivedLayer "{derived.name}": the Operand with Layer="{number}" is a derived layer '
+                           'and can have no Datatype')
 
   # get substrate offset, required for v2 stackup file version
   offset = 0
   for data in substrate_root.iter("Substrate"):
-      assert data!=None
-      offset = float(resolve_attr(data, "Offset", 0, variables))
+      offset = resolve_number(data, "Offset", 0, variables)
   if offset != 0:
     referenced_layers = metals_list.has_references()
     if referenced_layers:
-      print('ERROR: <Substrate Offset="..."> cannot be combined with Reference-based Layer positioning. Layers using Reference: ', referenced_layers)
-      exit(1)
+      raise StackupError('<Substrate Offset="..."> cannot be combined with Reference-based Layer positioning. '
+                         f'Layers using Reference: {referenced_layers}')
     metals_list.add_offset(offset)
 
   # register metals with the enclosing dielectrics - chiplet-scoped, same reasoning as
@@ -2380,73 +2307,3 @@ def parse_substrate (substrate_root, variable_overrides=None):
   dielectrics_list.register_metals_inside (metals_list, chiplet_group_info)
 
   return materials_list, dielectrics_list, metals_list
-
-
-# =======================================================================================
-# Test code when running as standalone script
-# =======================================================================================
-
-if __name__ == "__main__":
-
-  XML_filename = "SG13G2_200um.xml"
-  materials_list, dielectrics_list, metals_list = read_substrate (XML_filename)
-  derived_layers = metals_list.derived_layers
-
-  for material in materials_list.materials:
-    print(material)
-
-  for dielectric in dielectrics_list.dielectrics:
-    print(dielectric)
-
-  for metal in metals_list.metals:
-    print(metal)
-
-  print('__________________________________________')
-
-  # test finding a layer by layer number
-  metal = metals_list.getbylayernumber (134)
-  print('Layer 134 name => ', metal.name)
-
-  print('Layer 134 thickness => ', metals_list.getbylayernumber (134).thickness)
-  print('Test if Layer 134 is a via layer => ', metals_list.getbylayernumber(134).is_via)
-
-  # test finding a layer by name
-  metal = metals_list.getbylayername ("TopMetal1")
-  print('TopMetal1 layer number => ', metal.layernum)
-
-  # find orphaned layers that have no neighbor above or below
-  orphan_names = []
-  for layer in metals_list.orphan_layers:
-    orphan_names.append(layer.name)
-  print('Orphaned layers: ', orphan_names)  
-
-  # get all planar metals in stackup (no via, no dielectric via)
-  planar_metal_names = []
-  for metal in metals_list.getallplanarmetals():
-    planar_metal_names.append(metal.name)
-  print('Planar metals: ', planar_metal_names)  
-
-  # get all planar metals inside a dielectric
-  DK = dielectrics_list.get_by_name('SiO2')
-  if DK is not None:
-    names = []
-    metals = DK.get_planar_metals_inside()
-    for metal in metals:
-      names.append(metal.name)
-    print('Planar metals inside ', DK.name, ': ', names)
-
-  print('__________________________________________')
-
-  for derived in derived_layers.derived_layers:
-    print(derived)
-
-  # test finding a derived layer by layer number
-  derived = derived_layers.getbylayernumber (240)
-  if derived is not None:
-    print('Layer 240 name => ', derived.name)
-    print('Layer 240 operation => ', derived.operation)
-    print('Layer 240 operands => ', derived.operands)
-
-  # dependency-resolved processing order (derived layers built from other derived layers come last)
-  processing_order = [derived.name for derived in derived_layers.get_ordered()]
-  print('Derived layer processing order: ', processing_order)

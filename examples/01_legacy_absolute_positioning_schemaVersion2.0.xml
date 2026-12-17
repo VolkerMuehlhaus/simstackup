@@ -12,7 +12,7 @@
   order), Layers use absolute Zmin/Zmax, and <Substrate Offset="..."/>
   shifts the whole drawn stack by a fixed amount. This file is the
   IHP SG13G2 200 um stackup, unmodified from workflow/SG13G2_200um.xml.
-  See ../../doc/XML_stackup_format/XML_stackup_format.md and the sibling
+  See ../doc/XML_stackup_format.md and the sibling
   files in this folder for how each later schemaVersion builds on this. -->
   <Materials>
     <Material Name="Activ" Type="Conductor" Conductivity="357141.0" Color="00ff00" />

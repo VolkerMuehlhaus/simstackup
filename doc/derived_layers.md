@@ -2,12 +2,12 @@
 
 A derived layer is a new layer number whose geometry is *computed* — via a boolean
 operation and/or a resize (grow/shrink) — from other layers, instead of being read
-directly from GDSII. Derived layers are defined in the stackup XML file and are
-resolved automatically by `gds_reader.read_gds()` (see `util_stackup_reader.py` and
-`util_gds_reader.py`). A file declaring any `<DerivedLayer>` requires
+directly from GDSII. Derived layers are defined in the stackup XML file. simstackup reads
+the definitions (`layers.derived_layers`); the program that reads the layout computes the
+geometry, for example `gds_reader.read_gds()` of gds2palace. A file declaring any `<DerivedLayer>` requires
 `schemaVersion="3.0"` or newer (see [`XML_stackup_format.md`](XML_stackup_format.md)).
 
-Reference file in this repo: [`SG13G2_resistors_200um.xml`](../../more_examples/derived_layers_and_resistors/SG13G2_resistors_200um.xml) —
+Reference file: [`SG13G2_resistors_200um.xml`](https://github.com/VolkerMuehlhaus/gds2palace_ihp_sg13g2/blob/main/more_examples/derived_layers_and_resistors/SG13G2_resistors_200um.xml) —
 uses `OR`/`AND`/`NOT` (including chaining, see below) to recognize resistor geometry from
 poly/implant/contact layers.
 
@@ -37,7 +37,7 @@ Two things are needed in the stackup XML, inside `<ELayers>`:
 ```
 
 No changes are needed in the model `.py` script — once `metals_list` is read from the
-XML via `stackup_reader.read_substrate()` and passed into `gds_reader.read_gds()`,
+XML via `read_substrate()` and passed into `gds_reader.read_gds()`,
 derived layers are resolved automatically. Just make sure the derived layer's number
 is included in the `layernumbers` list passed to `read_gds()` (it will be, as long as
 it has a `<Layer>` entry, since that list comes from `metals_list.getlayernumbers()`).

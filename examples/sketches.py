@@ -6,7 +6,7 @@
   png/sketch_B_thickness.png    file 04: what total_thickness, bulk_thickness and air_thickness
                                 set, at the default and with total_thickness overridden to 500
 
-z values come from gds2palace's stackup reader, the file-local values (Zmin/Zmax, Offset,
+z values come from simstackup, the file-local values (Zmin/Zmax, Offset,
 Reference, ReferenceEdge) from the XML attributes.
 
     python sketches.py
@@ -22,7 +22,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.patches import FancyArrowPatch, Rectangle
 
-from gds2palace import stackup_reader
+import simstackup
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "png")
@@ -34,9 +34,9 @@ OVERRIDE = 500.0          # the total_thickness override quoted in README.md
 
 # ---------------- data from the files ----------------
 def resolved(path, overrides=None):
-    """absolute z of every dielectric and layer, as gds2palace resolves them"""
+    """absolute z of every dielectric and layer, as simstackup resolves them"""
     with contextlib.redirect_stdout(io.StringIO()):
-        _, d, m = stackup_reader.read_substrate(path, variable_overrides=overrides or {})
+        _, d, m = simstackup.read_substrate(path, variable_overrides=overrides or {})
     diel = {x.name: (x.zmin, x.zmax) for x in d.dielectrics}
     lay = {x.name: (x.type, x.zmin, x.zmax) for x in m.metals}
     return diel, lay

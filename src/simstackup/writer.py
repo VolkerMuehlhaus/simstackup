@@ -1,46 +1,36 @@
-########################################################################
+# Copyright 2025-2026 Volker Muehlhaus
 #
-# Copyright 2025 Volker Muehlhaus and IHP PDK Authors
-#
-# Licensed under the GNU General Public License, Version 3.0 (the "License");
+# Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
 #
-#    https://www.gnu.org/licenses/gpl-3.0
+#    http://www.apache.org/licenses/LICENSE-2.0
 #
 # Unless required by applicable law or agreed to in writing, software
 # distributed under the License is distributed on an "AS IS" BASIS,
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-#
-########################################################################
 
+"""Load, edit, check and save stackup XML files.
+
+    from simstackup import writer
+    tree = writer.load_stackup_tree("stackup.xml")
+    writer.add_material(tree.getroot(), Name="Cu", Type="Conductor", Conductivity="5.8e7")
+    problems = writer.validate_stackup(tree.getroot())
+    writer.save_stackup_tree(tree, "stackup.xml")
+
+The functions work on the XML tree itself, so everything that they don't know (comments, for example) is kept. The
+reader in reader.py works on the resolved stackup instead.
 """
-Load/edit/save/validate stackup XML files (see XML_stackup_format.md) at the
-xml.etree.ElementTree level, independent of any GUI toolkit.
-
-This module is deliberately kept separate from gds2palace's util_stackup_reader.py:
-the reader turns XML into the read-only object model (stackup_material,
-dielectric_layer, metal_layer, ...) used by the rest of gds2palace, while this
-module is for tools that need to load a file, edit it (materials/dielectrics/
-layers/tables), and write it back out - such as this GUI stackup editor - while
-leaving any parts of the file they don't understand (e.g. XML comments)
-completely untouched. It lives here in setupEM rather than in gds2palace because
-setupEM is its only real consumer - gds2palace's own workflow only ever reads
-stackup files, never edits/writes them.
-"""
-
-__version__ = "1.7.0"
 
 import datetime
-
-import ast
-import contextlib
-import io
 import xml.etree.ElementTree as ET
 
-from gds2palace import stackup_reader
+from . import reader
+from .messages import StackupError
+from .reader import (DESCRIPTION_COMMENT_PREFIX, GENERATOR_COMMENT_PREFIX, HEADER_SEPARATOR_TEXT, ExpressionError,
+                     comment_preserving_parser, expression_names)
 
 VALID_MATERIAL_TYPES = ("Conductor", "Dielectric", "Semiconductor", "Resistor")
 VALID_LAYER_TYPES = ("conductor", "via", "dielectric", "sheet")
@@ -71,15 +61,6 @@ def _reorder_attributes(element, canonical_order):
   element.attrib.update(ordered)
 
 
-def _comment_preserving_parser():
-  """XML parser that keeps <!-- comments --> as Comment nodes in the tree, instead of
-     silently dropping them (the default xml.etree behavior), so a load/save round
-     trip does not lose comments in sections this module never edits.
-  """
-  target = ET.TreeBuilder(insert_comments=True)
-  return ET.XMLParser(target=target)
-
-
 # -------------------- load / new / save --------------------
 
 def load_stackup_tree(filename):
@@ -89,7 +70,7 @@ def load_stackup_tree(filename):
   Returns:
       xml.etree.ElementTree.ElementTree
   """
-  return ET.parse(filename, parser=_comment_preserving_parser())
+  return ET.parse(filename, parser=comment_preserving_parser())
 
 
 def new_stackup_tree(length_unit="um", schema_version="2.0"):
@@ -106,13 +87,10 @@ def new_stackup_tree(length_unit="um", schema_version="2.0"):
   return ET.ElementTree(root)
 
 
-GENERATOR_COMMENT_PREFIX = "Created/modified using the XML Stackup Editor in"
-DESCRIPTION_COMMENT_PREFIX = "File description:"
 # the date of the last save: the last line of the description block, so that every stackup reader's
-# read_file_description() (also released ones) returns it with the description, and setupEM shows it there.
+# read_file_description() (also the one of gds2palace) returns it with the description.
 # get_file_description() leaves it out, so the editable description never contains it.
 LAST_CHANGED_COMMENT_PREFIX = "Last changed:"
-_HEADER_SEPARATOR_TEXT = "=" * 60
 
 
 def _sanitize_comment_text(text):
@@ -136,12 +114,12 @@ def _new_format_description(children):
           and children[0].tag is ET.Comment
           and (children[0].text or "").strip().startswith(GENERATOR_COMMENT_PREFIX)
           and children[1].tag is ET.Comment
-          and (children[1].text or "").strip() == _HEADER_SEPARATOR_TEXT):
+          and (children[1].text or "").strip() == HEADER_SEPARATOR_TEXT):
     return None, 0
   for i in range(2, len(children)):
     if children[i].tag is not ET.Comment:
       return None, 0
-    if (children[i].text or "").strip() == _HEADER_SEPARATOR_TEXT:
+    if (children[i].text or "").strip() == HEADER_SEPARATOR_TEXT:
       return [(children[k].text or "").strip() for k in range(2, i)], i + 1
   return None, 0
 
@@ -159,7 +137,7 @@ def _legacy_description_block_length(children):
       and children[0].tag is ET.Comment
       and (children[0].text or "").strip().startswith(GENERATOR_COMMENT_PREFIX)
       and children[1].tag is ET.Comment
-      and (children[1].text or "").strip() == _HEADER_SEPARATOR_TEXT
+      and (children[1].text or "").strip() == HEADER_SEPARATOR_TEXT
       and children[2].tag is ET.Comment
       and (children[2].text or "").strip().startswith(DESCRIPTION_COMMENT_PREFIX)):
     return 3
@@ -176,7 +154,7 @@ def stamp_header_comments(root, app_name, description="", last_changed=None):
      untouched.
   Args:
       root (xml.etree.ElementTree.Element): the <Stackup> root element
-      app_name (string): name of the host application (e.g. "setupEM", "setupThermal")
+      app_name (string): name of the host application (e.g. "setupEM")
       description (string): optional free-text description of the file, without its "Last changed" line
       last_changed (datetime.date or string): the date to stamp, default today
   """
@@ -195,10 +173,10 @@ def stamp_header_comments(root, app_name, description="", last_changed=None):
                        if not line.strip().startswith(LAST_CHANGED_COMMENT_PREFIX)]
   if last_changed is None:
     last_changed = datetime.date.today()
-  nodes.append(ET.Comment(f" {_HEADER_SEPARATOR_TEXT} "))
+  nodes.append(ET.Comment(f" {HEADER_SEPARATOR_TEXT} "))
   nodes.extend(ET.Comment(f" {line} ") for line in description_lines)
   nodes.append(ET.Comment(f" {LAST_CHANGED_COMMENT_PREFIX} {last_changed} "))
-  nodes.append(ET.Comment(f" {_HEADER_SEPARATOR_TEXT} "))
+  nodes.append(ET.Comment(f" {HEADER_SEPARATOR_TEXT} "))
 
   for i, node in enumerate(nodes):
     root.insert(i, node)
@@ -232,10 +210,17 @@ def get_file_description(root):
   return ""
 
 
+# A file that needs a newer format gets a comment which says so. It names the first stackup reader of gds2palace (its
+# module util_stackup_reader.py) that knows the format, for users who open the file with an older gds2palace. The
+# reader of this package knows all formats. The texts stay as they are: the comments in existing files are found by them.
+DERIVED_LAYERS_MIN_READER_VERSION = "1.3.0"
+REFERENCE_MIN_READER_VERSION = "1.6.0"
+VARIABLES_MIN_READER_VERSION = "1.7.1"
+
 REFERENCE_FORMAT_COMMENT_PREFIX = "Reference-relative positioning requires gds2palace util_stackup_reader.py version"
 
 
-def stamp_reference_format_comment(root, min_reader_version):
+def stamp_reference_format_comment(root, min_reader_version=REFERENCE_MIN_READER_VERSION):
   """Insert or update a comment noting the minimum gds2palace reader version needed to
      correctly resolve this file's Reference-relative positioning. Meant to be called once,
      right after a Dielectric/Layer set actually starts using Reference (e.g. by "Convert to
@@ -245,8 +230,7 @@ def stamp_reference_format_comment(root, min_reader_version):
      rather than stacking a new one if called again (e.g. re-running the conversion).
   Args:
       root (xml.etree.ElementTree.Element): the <Stackup> root element
-      min_reader_version (string): util_stackup_reader.__version__ of the reader used to
-        perform the conversion, taken as the minimum version able to read the result back
+      min_reader_version (string): the reader version that the comment names
   """
   for child in list(root):
     if child.tag is ET.Comment and (child.text or "").strip().startswith(REFERENCE_FORMAT_COMMENT_PREFIX):
@@ -267,7 +251,7 @@ def stamp_reference_format_comment(root, min_reader_version):
 DERIVED_LAYERS_FORMAT_COMMENT_PREFIX = "Derived layers require gds2palace util_stackup_reader.py version"
 
 
-def stamp_derived_layers_format_comment(root, min_reader_version):
+def stamp_derived_layers_format_comment(root, min_reader_version=DERIVED_LAYERS_MIN_READER_VERSION):
   """Insert or update a comment noting the minimum gds2palace reader version needed to
      correctly resolve this file's <DerivedLayers>. Same shape and placement as
      stamp_reference_format_comment() - see that function's docstring. Independent of that
@@ -276,8 +260,7 @@ def stamp_derived_layers_format_comment(root, min_reader_version):
      since all three are unrelated reasons a "3.0"+ schemaVersion might be required.
   Args:
       root (xml.etree.ElementTree.Element): the <Stackup> root element
-      min_reader_version (string): util_stackup_reader.__version__ of the reader used to
-        perform the conversion, taken as the minimum version able to read the result back
+      min_reader_version (string): the reader version that the comment names
   """
   for child in list(root):
     if child.tag is ET.Comment and (child.text or "").strip().startswith(DERIVED_LAYERS_FORMAT_COMMENT_PREFIX):
@@ -295,14 +278,13 @@ def stamp_derived_layers_format_comment(root, min_reader_version):
 VARIABLES_FORMAT_COMMENT_PREFIX = "<Variables>/\"=\" expressions require gds2palace util_stackup_reader.py version"
 
 
-def stamp_variables_format_comment(root, min_reader_version):
+def stamp_variables_format_comment(root, min_reader_version=VARIABLES_MIN_READER_VERSION):
   """Insert or update a comment noting the minimum gds2palace reader version needed to
      correctly resolve this file's <Variables>/"="-expressions. Same shape and placement
      as stamp_reference_format_comment() - see that function's docstring.
   Args:
       root (xml.etree.ElementTree.Element): the <Stackup> root element
-      min_reader_version (string): util_stackup_reader.__version__ of the reader that
-        introduced this feature, taken as the minimum version able to read the result back
+      min_reader_version (string): the reader version that the comment names
   """
   for child in list(root):
     if child.tag is ET.Comment and (child.text or "").strip().startswith(VARIABLES_FORMAT_COMMENT_PREFIX):
@@ -375,8 +357,8 @@ def stamp_format_32_comment(root):
 
 def directional_attribute_names():
   """Every direction-dependent Material attribute the reader supports, e.g. "ThermalConductivity.z"."""
-  return [f"{base}.{suffix}" for base in stackup_reader.DIRECTIONAL_MATERIAL_ATTRIBUTES
-          for suffix in stackup_reader.DIRECTION_SUFFIXES]
+  return [f"{base}.{suffix}" for base in reader.DIRECTIONAL_MATERIAL_ATTRIBUTES
+          for suffix in reader.DIRECTION_SUFFIXES]
 
 
 def _uses_directional_attributes(root):
@@ -399,17 +381,14 @@ def _uses_variable_limits(root):
 def _allowed_values_problem(variables_el):
   """The reader's own check of the Variables' allowed values (Min/Max/Step/List): its error message, or
      None. Run only once the Variables are otherwise valid."""
-  printed = io.StringIO()
   try:
-    with contextlib.redirect_stdout(printed):
-      variables = stackup_reader.variables_list()
-      for element in variables_el.findall("Variable"):
-        variables.append(stackup_reader.variable(element))
-      variables.resolve_all()
-      variables.check_allowed_values()
-  except SystemExit:
-    text = printed.getvalue().strip().splitlines()
-    return text[-1].replace("ERROR: ", "", 1) if text else "invalid allowed values of a Variable"
+    variables = reader.variables_list()
+    for element in variables_el.findall("Variable"):
+      variables.append(reader.variable(element))
+    variables.resolve_all()
+    variables.check_allowed_values()
+  except StackupError as e:
+    return str(e)
   return None
 
 
@@ -462,7 +441,7 @@ def required_schema_version(root):
      uses <Variables>/"="-expressions (see _uses_variables_or_expressions()), else "3.0" if
      any Dielectric or Layer uses Reference-relative positioning, or any <DerivedLayer> is
      declared (both features that bumped the format before Variables did - see
-     util_stackup_reader.SUPPORTED_SCHEMA_VERSION), "2.0" otherwise.
+     reader.SUPPORTED_SCHEMA_VERSION), "2.0" otherwise.
      Used by save_stackup_tree() to catch schemaVersion="2.0"/"3.0" silently becoming a lie
      about the file's actual content - e.g. a Dielectric/Layer gaining a Reference attribute
      through some path other than "Convert to Reference position format" (which already sets
@@ -509,8 +488,8 @@ def _sort_layers_by_resulting_zmin (root):
     return
 
   try:
-    _, _, metals_list = stackup_reader.parse_substrate(root)
-  except (Exception, SystemExit):
+    _, _, metals_list = reader.parse_substrate(root)
+  except StackupError:
     return
 
   zmin_by_name = {metal.name: metal.zmin for metal in metals_list.metals}
@@ -541,62 +520,32 @@ def _sort_layers_by_resulting_zmin (root):
 
 
 def _sort_table_points_by_temperature(root):
-  """Reorders <Point> children within each <Table> by resolved Temperature, ascending.
-     Unlike _sort_layers_by_resulting_zmin() (purely cosmetic - file order has no meaning
-     to the reader), this one is load-bearing: the Elmer thermal-solver consumer
-     (gds2palace's util_simulation_setup.py) emits points in whatever order
-     util_stackup_reader.thermal_table.points iterates, with no sorting of its own, so an
-     out-of-order file produces a physically wrong piecewise-linear lookup curve.
-
-     parse_substrate() builds a thermal_tables_list internally but does not return it, so
-     this builds the smaller building block directly: one shared variables_list, then
-     stackup_reader.thermal_table(table_el, variables) per <Table> to get each Point's
-     resolved Temperature, in the same order as findall("Point").
-
-     Silently leaves order untouched if Temperature can't be fully resolved right now -
-     same "don't block save over a sort" reasoning as _sort_layers_by_resulting_zmin(); in
-     practice this never triggers, since validate_stackup() already ran and blocked the
-     save on any error before save_stackup_tree() is ever reached.
-
-     Any comment within a <Table> is moved to the front of that Table (ahead of every
-     <Point>), same handling _sort_layers_by_resulting_zmin() uses for <Layers> comments.
+  """Sort the <Point> elements of each <Table> by temperature, ascending. The reader does the same; in the file it
+     is for other programs and for people. The order is kept if a Temperature can't be resolved now. Comments in a
+     <Table> move to its beginning.
   """
   tables_el = get_tables_element(root)
   if tables_el is None:
     return
-  table_elements = tables_el.findall("Table")
-  if not table_elements:
-    return
-
   try:
-    variables = stackup_reader.variables_list()
+    variables = reader.variables_list()
     for data in root.iter("Variable"):
-      variables.append(stackup_reader.variable(data))
+      variables.append(reader.variable(data))
     variables.resolve_all()
-  except (Exception, SystemExit):
+  except StackupError:
     return
 
-  for table_el in table_elements:
-    point_elements = table_el.findall("Point")
-    if len(point_elements) < 2:
-      continue
+  for table_el in tables_el.findall("Table"):
     try:
-      resolved = stackup_reader.thermal_table(table_el, variables)
-    except (Exception, SystemExit):
+      points = sorted(table_el.findall("Point"),
+                      key=lambda el: reader.resolve_number(el, "Temperature", None, variables))
+    except StackupError:
       continue
-    if len(resolved.points) != len(point_elements):
-      continue  # defensive - should never happen for a well-formed Table
-    temperature_by_id = {id(el): t for el, (t, _k) in zip(point_elements, resolved.points)}
-    sorted_points = sorted(point_elements, key=lambda el: temperature_by_id[id(el)])
-
-    children = list(table_el)
-    comments = [child for child in children if child.tag is ET.Comment]
-    new_children = comments + sorted_points
-
-    for child in children:
+    comments = [child for child in table_el if child.tag is ET.Comment]
+    others = [child for child in table_el if child.tag is not ET.Comment and child.tag != "Point"]
+    for child in list(table_el):
       table_el.remove(child)
-    for child in new_children:
-      table_el.append(child)
+    table_el.extend(comments + points + others)
 
 
 def save_stackup_tree(tree, filename):
@@ -625,8 +574,8 @@ def save_stackup_tree(tree, filename):
   root = tree.getroot()
 
   needed = required_schema_version(root)
-  current = stackup_reader._parse_schema_version(root.get("schemaVersion"))
-  if current is not None and current >= stackup_reader._parse_schema_version(needed):
+  current = reader.parse_schema_version(root.get("schemaVersion"))
+  if current is not None and current >= reader.parse_schema_version(needed):
     # never lowered: a newer file stays newer. A 3.2 stamp it has is kept in step with the features used
     if has_format_32_comment(root):
       stamp_format_32_comment(root)
@@ -635,15 +584,15 @@ def save_stackup_tree(tree, filename):
     stamp_format_32_comment(root)
   elif needed == "3.1":
     root.set("schemaVersion", "3.1")
-    stamp_variables_format_comment(root, stackup_reader.__version__)
+    stamp_variables_format_comment(root)
   elif needed == "3.0":
     root.set("schemaVersion", "3.0")
     # Reference and DerivedLayers are independent reasons "3.0" might be needed - stamp
     # whichever one(s) are actually in use, not just one or the other
     if _uses_reference_positioning(root):
-      stamp_reference_format_comment(root, stackup_reader.__version__)
+      stamp_reference_format_comment(root)
     if _uses_derived_layers(root):
-      stamp_derived_layers_format_comment(root, stackup_reader.__version__)
+      stamp_derived_layers_format_comment(root)
 
   layers_el = get_layers_element(root)
   if layers_el is not None:
@@ -792,7 +741,7 @@ def remove_layer(root, element):
 def reorder_layers(root, ordered_elements):
   """Reorder <Layer> elements to match ordered_elements (same elements, new
   order) - used by the Stackup Editor's click-header-to-sort. Layer order in
-  the file has no effect on gds2palace's own reader, which re-sorts metals by
+  the file has no effect on the reader, which re-sorts metals by
   resolved Zmin itself right after parsing regardless of file order - this is
   purely for the editor's own display/file readability.
   """
@@ -997,11 +946,7 @@ def _is_expression(value):
 
 
 def _expression_problem(value, known_variable_names):
-  """Validate a "="-prefixed expression's syntax and that every bare identifier it references
-     is a known Variable name. Reimplemented here (ast-based) rather than importing
-     util_stackup_reader.py's private _eval_expression()/_expression_names() across the
-     package boundary - this module is deliberately independent of the reader's internals
-     (see the module docstring) and mirrors its requirements instead.
+  """Check the syntax of an "="-expression, and that each name in it is a known Variable.
   Args:
       value (string): the raw attribute value, assumed to already start with "="
       known_variable_names (set of string): declared <Variable> Names to check against
@@ -1009,10 +954,9 @@ def _expression_problem(value, known_variable_names):
       string or None: a human-readable problem description, or None if valid
   """
   try:
-    tree = ast.parse(value[1:], mode="eval")
-  except SyntaxError as e:
+    names = expression_names(value[1:])
+  except ExpressionError as e:
     return f"invalid expression syntax ({e})"
-  names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
   undefined = sorted(name for name in names if name not in known_variable_names)
   if undefined:
     return f"references undefined variable(s) {undefined}"
@@ -1066,7 +1010,7 @@ def validate_stackup(root):
 
   # Variables are validated first, and their names collected into known_variable_names, since
   # every other section's attributes may reference one via a "="-prefixed expression - mirrors
-  # the reader's own resolution order (util_stackup_reader.py's parse_substrate() resolves
+  # the reader's own resolution order (parse_substrate() resolves
   # <Variables> before anything else).
   variables_el = get_variables_element(root)
   variable_names = []
@@ -1081,7 +1025,7 @@ def validate_stackup(root):
       if not name:
         errors.append("Variable is missing required attribute 'Name'")
       elif name in variable_names:
-        # gap in util_stackup_reader.py itself (variables_list.get_by_name() silently returns
+        # gap in the reader (variables_list.get_by_name() silently returns
         # the first match) - checked here regardless, as additive safety
         errors.append(f"Duplicate variable Name '{name}'")
       else:
@@ -1109,10 +1053,9 @@ def validate_stackup(root):
   for name, value in variable_raw_values.items():
     if _is_expression(value):
       try:
-        expr_tree = ast.parse(value[1:], mode="eval")
-      except SyntaxError:
+        deps = expression_names(value[1:]) & known_variable_names
+      except ExpressionError:
         continue  # already reported above
-      deps = {node.id for node in ast.walk(expr_tree) if isinstance(node, ast.Name)} & known_variable_names
       if deps:
         variable_dependency[name] = deps
 
@@ -1204,7 +1147,7 @@ def validate_stackup(root):
             errors.append(f"Material '{label}' has invalid {attr}='{value}' ({problem})")
 
       for table_attr in ["ThermalConductivityTable"] + [f"ThermalConductivityTable.{suffix}"
-                                                         for suffix in stackup_reader.DIRECTION_SUFFIXES]:
+                                                         for suffix in reader.DIRECTION_SUFFIXES]:
         table_ref = el.get(table_attr)
         if table_ref and not _is_expression(table_ref) and table_ref not in table_names:
           errors.append(f"Material '{label}' references undefined {table_attr} '{table_ref}'")
@@ -1214,12 +1157,12 @@ def validate_stackup(root):
         if "." not in attr:
           continue
         base, suffix = attr.rsplit(".", 1)
-        if base not in stackup_reader.DIRECTIONAL_MATERIAL_ATTRIBUTES:
+        if base not in reader.DIRECTIONAL_MATERIAL_ATTRIBUTES:
           errors.append(f"Material '{label}' has unsupported attribute {attr} (direction-dependent values exist "
-                        f"only for {' and '.join(stackup_reader.DIRECTIONAL_MATERIAL_ATTRIBUTES)})")
-        elif suffix not in stackup_reader.DIRECTION_SUFFIXES:
+                        f"only for {' and '.join(reader.DIRECTIONAL_MATERIAL_ATTRIBUTES)})")
+        elif suffix not in reader.DIRECTION_SUFFIXES:
           errors.append(f"Material '{label}' has unsupported attribute {attr} (use {base}.xy or {base}.z)")
-      for suffix in stackup_reader.DIRECTION_SUFFIXES:
+      for suffix in reader.DIRECTION_SUFFIXES:
         value = el.get(f"ThermalConductivity.{suffix}")
         if value is not None and value != "":
           problem = _numeric_problem(value, known_variable_names)
@@ -1255,7 +1198,7 @@ def validate_stackup(root):
 
       if not material:
         errors.append(f"Dielectric '{label}' is missing required attribute 'Material'")
-      elif material.upper() == stackup_reader.PEC_MATERIAL_NAME.upper():
+      elif material.upper() == reader.PEC_MATERIAL_NAME.upper():
         errors.append(f"Dielectric '{label}' cannot use reserved Material 'PEC' (only valid on conductor/via/sheet Layers)")
       elif material.upper() == "AIR":
         pass  # built-in default material, no <Materials> entry required
@@ -1390,7 +1333,7 @@ def validate_stackup(root):
 
       if not material:
         errors.append(f"Layer '{label}' is missing required attribute 'Material'")
-      elif material.upper() == stackup_reader.PEC_MATERIAL_NAME.upper():
+      elif material.upper() == reader.PEC_MATERIAL_NAME.upper():
         if ltype and ltype.lower() not in ("conductor", "via", "sheet"):
           errors.append(f"Layer '{label}' uses reserved Material 'PEC', which is only valid on conductor/via/sheet layers, not '{ltype}'")
         # else: valid, no <Materials> entry required
@@ -1437,7 +1380,7 @@ def validate_stackup(root):
 
       # sheet-thickness check only applies when Zmin/Zmax are both concrete literals - an
       # expression-based Zmin/Zmax can't be compared without resolving it (see
-      # util_stackup_reader.py's metal_layer._finalize_type_flags() for the authoritative check)
+      # metal_layer._finalize_type_flags() of the reader for the authoritative check)
       if ltype and zmin is not None and zmax is not None and _is_float(zmin) and _is_float(zmax):
         is_zero_thickness = float(zmin) == float(zmax)
         if ltype.upper() == "SHEET" and not is_zero_thickness:
@@ -1494,11 +1437,10 @@ def validate_stackup(root):
           errors.append(f"<Substrate Offset=\"{offset_value}\"> cannot be combined with Reference-based Layer "
                          f"positioning. Layers using Reference: {referenced_layer_names}")
 
-  # DerivedLayers: these checks intentionally mirror util_stackup_reader.derived_layer's
+  # DerivedLayers: these checks intentionally mirror reader.derived_layer's
   # requirements exactly (invalid Operation / wrong operand count for SIZE / fewer than
-  # 2 operands otherwise / SIZE without a non-zero Oversize) - that reader class calls
-  # exit(1) on any of them instead of raising, which would otherwise kill the whole GUI
-  # process the moment something tries to parse this data (e.g. the live preview).
+  # 2 operands otherwise / SIZE without a non-zero Oversize): the reader
+  # stops at the first problem, this function lists them all.
   derived_layers_el = get_derived_layers_element(root)
   derived_names = []
   if derived_layers_el is not None:
@@ -1602,14 +1544,14 @@ def validate_stackup(root):
 
 def find_reserved_material_definitions(root):
   """Non-blocking companion to validate_stackup(): warn (don't error) about a <Material
-     Name="PEC"> entry in the file. PEC is a reserved keyword gds2palace recognizes directly
+     Name="PEC"> entry in the file. PEC is a reserved keyword that the simulation programs recognize directly
      on a Layer's Material="..." attribute, bypassing materials_list.get_by_name() entirely -
      so an explicit <Material Name="PEC"> entry is not itself invalid, but its declared
      properties (Type/Permittivity/Conductivity/etc.) are silently ignored, which is worth
      flagging since it's easy to mistake for having an effect.
 
      "AIR" is deliberately not covered here: a user-defined <Material Name="AIR"> is a normal,
-     intended override of the built-in default (see stackup_reader.parse_substrate()), not a
+     intended override of the built-in default (see reader.parse_substrate()), not a
      no-op.
   Args:
       root (xml.etree.ElementTree.Element): root <Stackup> element
@@ -1621,10 +1563,10 @@ def find_reserved_material_definitions(root):
   if materials_el is not None:
     for el in materials_el.findall("Material"):
       name = el.get("Name") or ""
-      if name.upper() == stackup_reader.PEC_MATERIAL_NAME.upper():
+      if name.upper() == reader.PEC_MATERIAL_NAME.upper():
         warnings.append(
-            f"Material '{name}' is a reserved name - gds2palace always treats a layer's "
-            f'Material="{stackup_reader.PEC_MATERIAL_NAME}" as an ideal conductor and ignores '
-            "this entry's properties"
+            f"Material '{name}' is a reserved name - Material="
+            f'"{reader.PEC_MATERIAL_NAME}" of a layer is always an ideal conductor, and this entry\'s '
+            "properties are ignored"
         )
   return warnings

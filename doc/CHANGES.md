@@ -1,0 +1,19 @@
+# Changes
+
+## 0.1.0 (in development)
+
+First version as a package of its own. The reader is the one of gds2palace 0.17.0 (stackup reader 1.11.1), the writer the one of setupEM (stackup writer 1.7.0).
+
+**Changed**, compared with those two:
+
+- **Errors are exceptions.** A bad file raises `StackupError`. Before, the reader printed a message and ended the program.
+- **Clearer messages.** They name the element, also for a missing attribute or a value that is no number. Before, some of these cases stopped with a Python error.
+- **Warnings** about unknown attributes are Python warnings (`StackupWarning`) and no longer printed text.
+- **`Name` is required** for every element, as the check of the writer already demands. `Material` is required for dielectrics and layers.
+- **Public names** for functions that other programs use: `parse_schema_version`, `expression_names`, `comment_preserving_parser`.
+- The comment with the reader version that a file needs names the first version with the feature, not the one that wrote the file.
+
+**Fixes**
+
+- The points of a table are sorted by temperature when a file is saved. Before, they kept their order in the file. The reader sorts them in any case.
+- A division by zero in an expression gives a clear message. A very large power, for example `=9**9**9`, no longer blocks the program.

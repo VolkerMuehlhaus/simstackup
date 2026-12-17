@@ -1,11 +1,11 @@
 """Stackup reader edge cases: sheets by numeric Zmin/Zmax, negative Substrate Offset, Table point order,
 unique Layer names.
-
-    python -m pytest tests/test_stackup_reader.py
 """
+import warnings
+
 import pytest
 
-from gds2palace import stackup_reader
+from simstackup import StackupError, StackupWarning, reader
 
 MATERIALS = '''
   <Materials>
@@ -38,7 +38,7 @@ def write(tmp_path, layers, offset='', table_points=None):
 
 
 def read(path):
-    return stackup_reader.read_substrate(path)
+    return reader.read_substrate(path)
 
 
 def test_equal_numbers_written_differently_make_a_sheet(tmp_path):
@@ -68,7 +68,7 @@ def test_negative_offset_with_reference_stops(tmp_path):
     path = write(tmp_path, '<Layer Name="Metal1" Type="conductor" Reference="SiO2" ReferenceEdge="Bottom" '
                            'Zmin="1" Zmax="1.4" Material="Metal1" Layer="8" />',
                  offset='<Substrate Offset="-2" />')
-    with pytest.raises(SystemExit):
+    with pytest.raises(StackupError):
         read(path)
 
 
@@ -84,14 +84,14 @@ def test_table_points_are_sorted_by_temperature(tmp_path):
 def test_two_points_at_the_same_temperature_stop(tmp_path):
     path = write(tmp_path, '<Layer Name="Metal1" Type="conductor" Zmin="1" Zmax="1.4" Material="Metal1" Layer="8" />',
                  table_points=[(250, 300), (300, 250), (300, 240)])
-    with pytest.raises(SystemExit):
+    with pytest.raises(StackupError):
         read(path)
 
 
 def test_two_layers_with_the_same_name_stop(tmp_path):
     path = write(tmp_path, '<Layer Name="Metal1" Type="conductor" Zmin="1" Zmax="1.4" Material="Metal1" Layer="8" />'
                            '<Layer Name="Metal1" Type="conductor" Zmin="2" Zmax="2.4" Material="Metal1" Layer="10" />')
-    with pytest.raises(SystemExit):
+    with pytest.raises(StackupError):
         read(path)
 
 UNKNOWN_NAMES = '''<?xml version="1.0" encoding="UTF-8"?>
@@ -112,27 +112,33 @@ UNKNOWN_NAMES = '''<?xml version="1.0" encoding="UTF-8"?>
 </Stackup>'''
 
 
-def test_unknown_attributes_and_elements_are_reported(tmp_path, capsys):
-    """A misspelled attribute or element is not used: read_substrate() says so and names the closest known one
-    (stackup reader 1.11.1). It does not stop."""
+def test_unknown_attributes_and_elements_are_reported(tmp_path):
+    """A misspelled attribute or element is not used: a warning says so and names the closest known one."""
     path = tmp_path / 'unknown.xml'
     path.write_text(UNKNOWN_NAMES, encoding='utf-8')
-    _, _, metals = stackup_reader.read_substrate(str(path))
-    printed = capsys.readouterr().out
-    assert 'WARNING: stackup file, <Material Name="Cu">: attribute Colour is not known and is ignored. Did you mean Color?' in printed
-    assert '<Dielectric Name="Box">: attribute priority is not known and is ignored. Did you mean Priority?' in printed
-    assert '<Layer Name="M1">: attribute DataType is not known and is ignored. Did you mean Datatype?' in printed
-    assert '<Layer Name="M1">: attribute Note is not known and is ignored\n' in printed
-    assert 'element <Layr> is not known and is ignored. Did you mean <Layer>?' in printed
-    assert 'ThermalConductivity.z' not in printed                # a direction suffix is a known attribute
-    assert printed.count('is not known') == 5
+    with pytest.warns(StackupWarning) as caught:
+        _, _, metals = reader.read_substrate(str(path))
+    assert [str(w.message) for w in caught] == [
+        '<Material Name="Cu">: attribute Colour is not known and is ignored. Did you mean Color?',
+        '<Dielectric Name="Box">: attribute priority is not known and is ignored. Did you mean Priority?',
+        '<Layer Name="M1">: attribute DataType is not known and is ignored. Did you mean Datatype?',
+        '<Layer Name="M1">: attribute Note is not known and is ignored',
+        'element <Layr> is not known and is ignored. Did you mean <Layer>?']
     assert metals.getbylayername('M1').datatype is None          # the misspelled Datatype was not used
 
 
-def test_known_names_give_no_warning(tmp_path, capsys):
+def test_known_names_give_no_warning(tmp_path):
     path = tmp_path / 'known.xml'
     path.write_text(UNKNOWN_NAMES.replace('Colour', 'Color').replace('priority', 'Priority')
                     .replace('DataType', 'Datatype').replace(' Note="pad"', '').replace('<Layr', '<Layer'),
                     encoding='utf-8')
-    stackup_reader.read_substrate(str(path))
-    assert 'is not known' not in capsys.readouterr().out
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        reader.read_substrate(str(path))
+
+
+def test_newer_format_gives_a_warning(tmp_path):
+    path = tmp_path / 'newer.xml'
+    path.write_text('<Stackup schemaVersion="10.0"><Materials /></Stackup>', encoding='utf-8')
+    with pytest.warns(StackupWarning, match='schemaVersion="10.0"'):
+        reader.read_substrate(str(path))

@@ -7,7 +7,7 @@
   rewritten with Reference/ReferenceEdge instead of implicit stacking,
   absolute Zmin/Zmax and Substrate Offset. See README.md in this folder. -->
   <!-- Requires gds2palace util_stackup_reader.py 1.6.0 or newer.
-  See ../../doc/XML_stackup_format/XML_stackup_format.md, sections
+  See ../doc/XML_stackup_format.md, sections
   "Reference-relative positioning (Dielectrics)" and
   "Reference-relative positioning (Layers)". -->
   <Materials>

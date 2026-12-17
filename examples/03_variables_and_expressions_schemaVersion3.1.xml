@@ -18,7 +18,7 @@
       share the same Color in the original file)
   Requires gds2palace util_stackup_reader.py 1.7.0 or newer. <Variables>
   must come first inside <Stackup>, before <Materials>.
-  See ../../doc/XML_stackup_format/XML_stackup_format.md, section
+  See ../doc/XML_stackup_format.md, section
   "<Variables>". -->
   <Variables>
     <Variable Name="air_thickness" Value="200.0000" />

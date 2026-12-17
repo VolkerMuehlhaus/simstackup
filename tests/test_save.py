@@ -1,11 +1,9 @@
 """Saving a stackup with the Stackup Editor's writer: the comment that names the format 3.2 features a file uses,
 comments in <Layers> that stay with their layer when the layers are sorted, and the newline at the end of the file.
-
-    python -m pytest tests/test_stackup_save.py
 """
 import xml.etree.ElementTree as ET
 
-from setupEM import stackup_writer
+from simstackup import reader, writer
 
 READER = "gds2palace"
 
@@ -37,15 +35,15 @@ STACKUP = '''<?xml version="1.0" encoding="UTF-8"?>
   </ELayers>
 </Stackup>'''
 
-OLD_STAMP = "<!-- " + stackup_writer.DIRECTIONAL_FORMAT_COMMENT_PREFIX + " 1.11.0 or newer -->"
+OLD_STAMP = "<!-- " + writer.DIRECTIONAL_FORMAT_COMMENT_PREFIX + " 1.11.0 or newer -->"
 
 
 def saved(tmp_path, schema="3.1", stamp="", limits="", material="", dielectric="", layer=""):
     root = ET.fromstring(STACKUP.format(schema=schema, stamp=stamp, limits=limits, material=material,
                                         dielectric=dielectric, layer=layer),
-                         parser=stackup_writer._comment_preserving_parser())
+                         parser=reader.comment_preserving_parser())
     path = str(tmp_path / "out.xml")
-    stackup_writer.save_stackup_tree(ET.ElementTree(root), path)
+    writer.save_stackup_tree(ET.ElementTree(root), path)
     with open(path, encoding="utf-8") as f:
         return f.read()
 
@@ -83,10 +81,10 @@ def test_stamp_in_the_earlier_wording_is_replaced(tmp_path):
 def test_stamp_follows_a_later_change(tmp_path):
     # the file is 3.2 already and has a stamp: a feature added later appears in it
     first = saved(tmp_path, limits='Min="25"')
-    root = ET.fromstring(first, parser=stackup_writer._comment_preserving_parser())
+    root = ET.fromstring(first, parser=reader.comment_preserving_parser())
     next(el for el in root.iter("Dielectric")).set("Priority", "1")
     path = str(tmp_path / "second.xml")
-    stackup_writer.save_stackup_tree(ET.ElementTree(root), path)
+    writer.save_stackup_tree(ET.ElementTree(root), path)
     with open(path, encoding="utf-8") as f:
         second = f.read()
     assert len(stamps(second)) == 1 and "(Priority, allowed values of Variables)" in stamps(second)[0]
@@ -116,8 +114,8 @@ def test_file_ends_with_a_newline(tmp_path):
 
 def test_saving_twice_changes_nothing(tmp_path):
     first = saved(tmp_path, limits='Min="25"', dielectric='Priority="-1"')
-    root = ET.fromstring(first, parser=stackup_writer._comment_preserving_parser())
+    root = ET.fromstring(first, parser=reader.comment_preserving_parser())
     path = str(tmp_path / "again.xml")
-    stackup_writer.save_stackup_tree(ET.ElementTree(root), path)
+    writer.save_stackup_tree(ET.ElementTree(root), path)
     with open(path, encoding="utf-8") as f:
         assert f.read() == first

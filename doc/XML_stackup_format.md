@@ -1,12 +1,14 @@
 # Stackup XML Format
 
-This document describes the XML file format read by `util_stackup_reader.read_substrate()`.
+This document describes the XML file format read by `simstackup.read_substrate()`. The functions are described in
+[Python API](python_api.md).
+
 It defines the process stackup used to build a 3D simulation model from GDSII: materials,
 the dielectric stack, the drawn metal/via layers and their GDSII layer numbers, optional
 derived (computed) layers, and optional thermal-conductivity tables.
 
-Reference files in this repo: [`SG13G2_200um.xml`](../../XML_stackup/legacy/SG13G2_200um.xml) (basic stackup) and
-[`SG13G2_resistors_200um.xml`](../../more_examples/derived_layers_and_resistors/SG13G2_resistors_200um.xml) (adds resistor materials and
+Example files are in [`examples/`](../examples/). Stackups in use: [`SG13G2_200um.xml`](https://github.com/VolkerMuehlhaus/gds2palace_ihp_sg13g2/blob/main/XML_stackup/legacy/SG13G2_200um.xml) (basic stackup) and
+[`SG13G2_resistors_200um.xml`](https://github.com/VolkerMuehlhaus/gds2palace_ihp_sg13g2/blob/main/more_examples/derived_layers_and_resistors/SG13G2_resistors_200um.xml) (adds resistor materials and
 derived-layer examples using `AND`/`OR`/`NOT`).
 
 ## Top-level structure
@@ -38,8 +40,8 @@ derived-layer examples using `AND`/`OR`/`NOT`).
 ```
 
 `schemaVersion` doesn't change how the reader parses a file (no attribute's meaning branches
-on it) — but `read_substrate()` does print a warning if a file declares a `schemaVersion`
-newer than `util_stackup_reader.SUPPORTED_SCHEMA_VERSION` (currently `"3.2"`), since such a
+on it) — but `read_substrate()` gives a `StackupWarning` if a file declares a `schemaVersion`
+newer than `simstackup.SUPPORTED_SCHEMA_VERSION` (currently `"3.2"`), since such a
 file may use attributes this version of the reader doesn't know about yet.
 
 **Header comments.** A file saved with the Stackup Editor (setupEM, gds2openEMS) starts with comments: a generator
@@ -49,10 +51,10 @@ comments, not attributes, so every reader version reads the file as before. The 
 `XML_stackup/latest/IHP` carry the date too.
 
 **Unknown attributes.** When a file is read, the reader warns about every attribute and
-element it does not know, and names the closest known one (stackup reader 1.11.1):
+element it does not know, and names the closest known one:
 
 ```
-WARNING: stackup file, <Layer Name="Metal1">: attribute DataType is not known and is ignored. Did you mean Datatype?
+<Layer Name="Metal1">: attribute DataType is not known and is ignored. Did you mean Datatype?
 ```
 
 Attribute names are case-sensitive. The warning does not stop the model setup, since a file may
@@ -341,7 +343,7 @@ IHP SG13G2 does for drawing data.
 
 Some technologies put several things on one layer number and tell them apart by the datatype:
 a metal and its keepout, or drawing, pin and fill shapes. For these, a `<Layer>` can name
-its datatype (`schemaVersion="3.2"`, stackup reader 1.11.0 and newer, gds2palace 0.13.0):
+its datatype (`schemaVersion="3.2"`, gds2palace 0.13.0 and newer):
 
 ```xml
 <!-- metal and via on the same GDS layer number, as in sky130 -->
@@ -399,7 +401,7 @@ datatype. 68/20 is `10006800020`, i.e. 1 | 00068 | 00020. For checking and debug
   `print(poly)` shows `Layer = 68/20`.
 - A stackup layer has `metal.gds_layernum` and `metal.datatype`;
   `metals_list.get_layer_datatypes()` gives them for all layers.
-- `stackup_reader.layer_text(id)` writes an id as `68/20`.
+- `simstackup.reader.layer_text(id)` writes an id as `68/20`.
 - `allpolygons.print_layers(metals_list)` prints what was read into which layer:
 
 ```
@@ -433,7 +435,7 @@ of the other one.
 
 `Priority` is an attribute of `<Dielectric>` and `<Layer>`. It is a whole number, negative values
 are allowed, and the default is 0. `=` expressions work as in any other attribute. A file that
-uses it declares `schemaVersion="3.2"` (stackup reader 1.11.0 and newer, gds2palace 0.13.0).
+uses it declares `schemaVersion="3.2"` (gds2palace 0.13.0 and newer).
 
 Priority compares volumes within two groups:
 
@@ -468,7 +470,7 @@ inside it. The two `<Dielectric>`s overlap, so one of them needs a lower Priorit
 it. No cut-out has to be computed by hand: a change of the die size in the layout is enough.
 Without the Priority, gds2palace stops with `ERROR: Dielectrics "Mold" and "Die" overlap and
 have the same Priority (0)`. This is example file
-[`05_priority_and_directional_k_schemaVersion3.2.xml`](../../more_examples/XML_stackup_format_examples/05_priority_and_directional_k_schemaVersion3.2.xml)
+[`05_priority_and_directional_k_schemaVersion3.2.xml`](../examples/05_priority_and_directional_k_schemaVersion3.2.xml)
 with its layout `layout/05_die_in_mold.gds`.
 
 ```xml
@@ -476,7 +478,7 @@ with its layout `layout/05_die_in_mold.gds`.
 <Dielectric Name="Die" Material="Silicon" Zmin="0" Zmax="=die_thickness" Boundary="302"/>
 ```
 
-![Use case a: a die in mold compound](../userguide_md_format/images/priority_a_mold.png)
+![Use case a: a die in mold compound](images/priority_a_mold.png)
 
 **b. Copper pillars in underfill.** The underfill is a `<Dielectric>` over the whole gap between
 the die and the interposer, and the pillars are a conductor layer in the same z range. A metal
@@ -487,7 +489,7 @@ always wins over a dielectric, so the pillars cut through the underfill. No Prio
 <Layer Name="Pillar" Type="conductor" Material="Copper" Layer="20" Zmin="100" Zmax="130"/>
 ```
 
-![Use case b: copper pillars in underfill](../userguide_md_format/images/priority_b_pillars.png)
+![Use case b: copper pillars in underfill](images/priority_b_pillars.png)
 
 **c. An air cavity in the substrate.** The cavity, e.g. a local backside etch, is a drawn
 dielectric layer inside the substrate `<Dielectric>`. At equal Priority a drawn dielectric
@@ -500,7 +502,7 @@ the substrate keeps the overlap, and the cavity is gone.
 <Layer Name="Cavity" Type="dielectric" Material="AIR" Layer="157" Zmin="0" Zmax="120"/>
 ```
 
-![Use case c: an air cavity in the substrate](../userguide_md_format/images/priority_c_cavity.png)
+![Use case c: an air cavity in the substrate](images/priority_c_cavity.png)
 
 **d. An underfill fillet drawn larger than the die.** Here the built-in order is wrong. The
 underfill is a drawn dielectric layer from the interposer up to the fillet height, wider than
@@ -514,7 +516,7 @@ fillet around it.
 <Layer Name="Underfill" Type="dielectric" Material="Underfill" Layer="160" Zmin="100" Zmax="200" Priority="-1"/>
 ```
 
-![Use case d: an underfill fillet drawn larger than the die](../userguide_md_format/images/priority_d_fillet.png)
+![Use case d: an underfill fillet drawn larger than the die](images/priority_d_fillet.png)
 
 **e. A via drawn into its landing pad.** The via layer's z range reaches into the pad above it.
 At equal Priority the conductor wins, so the pad fills the overlap. That is right when the via
@@ -528,7 +530,7 @@ two materials differ and both are volumes: in thermal models, and in EM models w
 <Layer Name="Via" Type="via" Material="Tungsten" Layer="31" Zmin="5" Zmax="12" Priority="1"/>
 ```
 
-![Use case e: a via drawn into its landing pad](../userguide_md_format/images/priority_e_via.png)
+![Use case e: a via drawn into its landing pad](images/priority_e_via.png)
 
 **f. What Priority can't do.**
 
@@ -591,7 +593,7 @@ error.
 Some materials conduct heat better along the wafer than through it. Examples are mold compound
 and laminates with oriented fillers, thin films, GaN and SiC, and layers that average two
 materials, such as a bump layer filled with underfill. A file with `schemaVersion="3.2"`
-(stackup reader 1.11.0 and newer, gds2palace 0.13.0) can give such a material one value for the
+(gds2palace 0.13.0 and newer) can give such a material one value for the
 lateral directions and one for the vertical direction:
 
 | Attribute | Direction |
@@ -717,9 +719,9 @@ setup with an error that names the variable and its allowed values.
 Examples of the messages:
 
 ```
-ERROR: Variable "mold_thickness": the override 150 is below its minimum 200
-ERROR: Variable "total_thickness": 1000 is outside its allowed range 25 .. 750
-ERROR: Variable "thermal_table_choice": the override "Si_new" is not allowed, it must be one of Si_vs_T_IHP, Si_vs_T_literature
+Variable "mold_thickness": the override 150 is below its minimum 200
+Variable "total_thickness": 1000 is outside its allowed range 25 .. 750
+Variable "thermal_table_choice": the override "Si_new" is not allowed, it must be one of Si_vs_T_IHP, Si_vs_T_literature
 ```
 
 A reader older than 1.11.0 ignores these attributes and doesn't check anything.
@@ -741,7 +743,7 @@ of an expression — there's no separate reference syntax:
 
 A value **without** a leading `=` is a plain literal, parsed as before — this keeps the meaning
 of stackup files without variables unchanged. The latest IHP stackups in
-[`XML_stackup/latest/IHP/`](../../XML_stackup/latest/IHP/) use expressions, e.g.
+[`XML_stackup/latest/IHP/`](https://github.com/VolkerMuehlhaus/gds2palace_ihp_sg13g2/tree/main/XML_stackup/latest/IHP) use expressions, e.g.
 `Thickness="=bulk_thickness"` on the substrate.
 
 This applies to every attribute in the file, not only Materials/Dielectrics/Layers — including
@@ -765,7 +767,7 @@ to a non-integer value used in one of these attributes is an error, not a silent
 ## What `read_substrate()` returns
 
 ```python
-materials_list, dielectrics_list, metals_list = stackup_reader.read_substrate(XML_filename)
+materials_list, dielectrics_list, metals_list = simstackup.read_substrate(XML_filename)
 ```
 
 - `materials_list` — all `<Material>` entries (`stackup_materials_list`). Each material's
