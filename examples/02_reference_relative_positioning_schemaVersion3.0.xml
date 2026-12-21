@@ -2,7 +2,7 @@
 <Stackup schemaVersion="3.0">
   <!-- Created/modified using the XML Stackup Editor in setupEM -->
   <!-- ============================================================ -->
-  <!-- File description: XML stackup format example 2 of 4: Reference-relative
+  <!-- File description: XML stackup format example 2: Reference-relative
   positioning (schemaVersion 3.0). Same physical stackup as example 1,
   rewritten with Reference/ReferenceEdge instead of implicit stacking,
   absolute Zmin/Zmax and Substrate Offset. See README.md in this folder. -->

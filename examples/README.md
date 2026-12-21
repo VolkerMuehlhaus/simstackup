@@ -1,12 +1,13 @@
 # XML Stackup Format — Feature Progression Examples
 
-Five example stackup files showing how the XML stackup format has evolved. Files 01–04 build
+Six example stackup files showing how the XML stackup format has evolved. Files 01–04 build
 on each other, each one adding exactly one new capability, and describe
 **the same physical IHP SG13G2 200 µm stackup** (files 01–03 are verified to resolve
 to bit-identical `Zmin`/`Zmax` for every Dielectric and Layer they share), so the diff
 between consecutive files is a clean, minimal illustration of that generation's new
 attributes — not a change in the modeled geometry. File 05 shows `schemaVersion="3.2"` on a
-different structure, a die in mold compound (see "File 05" at the end).
+different structure, a die in mold compound. File 06 is file 04 again, with the features of
+`schemaVersion="4.0"`.
 
 For the full attribute-by-attribute reference, see
 [`XML_stackup_format.md`](../doc/XML_stackup_format.md)
@@ -22,6 +23,7 @@ This guide is a tutorial on *what changed and why*, not a restatement of that re
 | [`03_variables_and_expressions_schemaVersion3.1.xml`](03_variables_and_expressions_schemaVersion3.1.xml) | `3.1` | `<Variables>` / `"="`-expressions | 1.7.0+ |
 | [`04_full_featureset_schemaVersion3.1.xml`](04_full_featureset_schemaVersion3.1.xml) | `3.1` | Everything above **+** `<DerivedLayers>` **+** `<Tables>`, substrate height driven entirely by a variable | 1.7.0+ |
 | [`05_priority_and_directional_k_schemaVersion3.2.xml`](05_priority_and_directional_k_schemaVersion3.2.xml) | `3.2` | `Priority`, thermal conductivity per direction and allowed values of Variables, on a different structure: a die in mold compound (layout [`layout/05_die_in_mold.gds`](layout/05_die_in_mold.gds)) | 1.11.0+ |
+| [`06_temperature_coefficients_and_simulators_schemaVersion4.0.xml`](06_temperature_coefficients_and_simulators_schemaVersion4.0.xml) | `4.0` | `Simulators`, temperature coefficients of the metals, a thermal-only layer and table temperatures in °C, on the stackup of file 04 | 1.12.0+ |
 
 Every version of simstackup reads all of them. The reader versions in the table are those of gds2palace
 (`gds2palace.util_stackup_reader.__version__`), for users with an older gds2palace.
@@ -311,3 +313,39 @@ drawing and pin shapes:
 
 The rules are in "Datatype" in
 [`XML_stackup_format.md`](../doc/XML_stackup_format.md#datatype-which-gds-datatype-a-layer-is-read-from).
+
+## Generation 5 → 6: temperature coefficients, Simulators, thermal-only layers, tables in °C
+
+File 06 is the stackup of file 04 with the four features of `schemaVersion="4.0"`. It resolves to the same
+z values and materials as file 04, plus one layer.
+
+- **Simulators.** `<Stackup schemaVersion="4.0" Simulators="FEM_EM FEM_thermal">` says what the file is made
+  for: FEM models for EM (Palace, Elmer) and for heat (Elmer). The kinds are `FDTD`, `FEM_EM` and `FEM_thermal`.
+  An openEMS model (FDTD) with this file gets a warning, not an error. `layers.simulators` is the list,
+  `simstackup.reader.simulator_note(layers, "FDTD")` the warning.
+- **Temperature coefficients.** The metals have `TC1`, `TNom`, `TMin` and `TMax`:
+
+  ```xml
+  <Material Name="TopMetal2" Type="Conductor" Conductivity="30300000.0" ThermalConductivity="237"
+            TC1="0.0038" TNom="26.85" TMin="-40" TMax="125" Color="ff8000" />
+  ```
+
+  `Conductivity` is the value at `TNom`. The values are the temperature coefficients of the sheet resistance in
+  the IHP SG13G2 process specification, as in the IHP Open PDK example
+  `ihp-sg13g2/libs.tech/palace/more_examples/EM_temperature_coefficient`. The vias have none.
+  `materials.at_temperature(125)` returns the materials with the conductivity at 125 °C, and
+  `materials.temperature_lines(125)` the lines a program prints about it:
+
+  ```
+  Temperature 125 degC: conductivity and Rs from the temperature coefficients of Metal1, Metal2, Metal3, Metal4, Metal5, TopMetal1, TopMetal2
+  ```
+
+  Outside `TMin` to `TMax` they add a line that starts with `WARNING:`, and the values are extrapolated.
+- **A thermal-only layer.** `HEAT_TRANSISTOR` has `Type="thermal"`: the z range and material of a heat source
+  on transistors, for Elmer thermal models. EM models leave it out (`layers.without_thermal_layers()`).
+- **Table temperatures in °C.** Both tables have `TemperatureUnit="C"`. Their points are those of file 04 minus
+  273.15, and the reader gives the same values in kelvin as for file 04.
+
+The comment in front of the metals names the source of the coefficients, for readers of the file in a text
+editor. The rules are in [`XML_stackup_format.md`](../doc/XML_stackup_format.md): "Top-level structure"
+(Simulators), "Thermal-only layers", "`<Tables>`" and "Temperature coefficients".

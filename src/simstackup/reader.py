@@ -22,6 +22,7 @@ in it that this version doesn't know gives a StackupWarning. The format is descr
 """
 
 import ast
+import copy
 import difflib
 import math
 import operator
@@ -38,7 +39,7 @@ from .messages import StackupError, StackupWarning
 # change actually needs a newer reader to be interpreted correctly (e.g. Reference/
 # ReferenceEdge bumped the format to "3.0"; <Variables>/"=" expressions bumped it to "3.1";
 # direction-dependent thermal conductivity (.xy/.z attributes) bumped it to "3.2").
-SUPPORTED_SCHEMA_VERSION = "3.2"
+SUPPORTED_SCHEMA_VERSION = "4.0"
 
 # Reserved Layer Material="..." name for an ideal conductor. Recognized case-insensitively
 # by the simulation programs directly on metal_layer.material, without
@@ -93,14 +94,14 @@ def check_schema_version (substrate_root):
 # warns about it. Attributes with a direction suffix (ThermalConductivity.z) are checked by
 # check_directional_attrs(). Keep this in step with what the classes below read.
 KNOWN_ATTRIBUTES = {
-    "Stackup": ("schemaVersion",),
+    "Stackup": ("schemaVersion", "Simulators"),
     "Variables": (),
     "Variable": ("Name", "Value", "Type", "Min", "Max", "Step", "List", "Description"),
     "Materials": (),
     "Material": ("Name", "Type", "Permittivity", "DielectricLossTangent", "Conductivity", "Rs", "Density", "Color",
-                 "ThermalConductivity", "ThermalConductivityTable"),
+                 "ThermalConductivity", "ThermalConductivityTable", "TC1", "TC2", "TNom", "TMin", "TMax"),
     "Tables": (),
-    "Table": ("Name",),
+    "Table": ("Name", "TemperatureUnit"),
     "Point": ("Temperature", "Value"),
     "ELayers": ("LengthUnit",),
     "Dielectrics": (),
@@ -157,6 +158,55 @@ def check_unknown_names (substrate_root):
      This is no error: a file may have extra attributes of another tool."""
   for message in find_unknown_names(substrate_root):
     warnings.warn(message, StackupWarning, stacklevel=3)
+
+
+# the kinds of simulation a stackup can name in <Stackup Simulators="..."> (schemaVersion 4.0), with the words
+# a message uses for them: FDTD (openEMS), FEM for EM models (Palace, Elmer), FEM for thermal models (Elmer)
+KNOWN_SIMULATORS = {"FDTD": "FDTD", "FEM_EM": "FEM (EM)", "FEM_thermal": "FEM (thermal)"}
+# the kind of simulation of each simulator, for simulator_note()
+SIMULATOR_KINDS = {"openems": "FDTD", "palace": "FEM_EM", "elmer": "FEM_EM", "elmer_thermal": "FEM_thermal"}
+
+
+def _simulator_kind (name):
+  """FDTD, FEM_EM or FEM_thermal for one of these (any case) or a simulator of SIMULATOR_KINDS, else None."""
+  for kind in KNOWN_SIMULATORS:
+    if name.lower() == kind.lower():
+      return kind
+  return SIMULATOR_KINDS.get(name.lower())
+
+
+def read_simulators (substrate_root, warn=True):
+  """The kinds of simulation the stackup is made for, from <Stackup Simulators="FDTD FEM_EM FEM_thermal"> (separated
+     by spaces or commas, any case), spelled as in KNOWN_SIMULATORS, or None if it names none. Keeps an unknown name
+     as written and, with warn, gives a StackupWarning for it."""
+  raw = substrate_root.get("Simulators")
+  if raw is None or not raw.strip():
+    return None
+  names = []
+  for name in raw.replace(",", " ").split():
+    kind = next((k for k in KNOWN_SIMULATORS if k.lower() == name.lower()), None)
+    if kind is None and warn:
+      warnings.warn(f'<Stackup Simulators="{raw}">: unknown kind of simulation "{name}" (known: '
+                    f'{", ".join(KNOWN_SIMULATORS)})', StackupWarning, stacklevel=3)
+    names.append(kind or name)
+  return names
+
+
+def simulator_note (metals_list, simulator):
+  """A warning text if the stackup names the kinds of simulation it is made for and the one of this model is not
+     among them, else None. Only a warning: the designer chooses the stackup.
+  Args:
+      metals_list (metal_layers_list): from read_substrate()
+      simulator (string): "FDTD", "FEM_EM" or "FEM_thermal", or a simulator: "openems", "palace", "elmer",
+          "elmer_thermal"
+  """
+  names = getattr(metals_list, "simulators", None)
+  kind = _simulator_kind(simulator)
+  if not names or kind is None or kind in names:
+    return None
+  made_for = ", ".join(KNOWN_SIMULATORS.get(name, name) for name in names)
+  return (f'WARNING: the stackup is made for {made_for}, not for {KNOWN_SIMULATORS[kind]} models: results may be '
+          'wrong or the model may not mesh')
 
 
 def comment_preserving_parser():
@@ -881,6 +931,7 @@ class stackup_material:
     self.tand  = resolve_number(data, "DielectricLossTangent", 0, variables)
     self.sigma = resolve_number(data, "Conductivity", 0, variables)
     self.Rs    = resolve_number(data, "Rs", 0, variables)
+    self.read_temperature_coefficients(data, variables)
     self.density = resolve_number(data, "Density", 1, variables)
     self.color = resolve_attr(data, "Color", None, variables)  # no default here, will be handled later
 
@@ -892,6 +943,62 @@ class stackup_material:
     # are linked by parse_substrate()
     check_directional_attrs(data, self.name)
     self.thermal_xyz = resolve_thermal_conductivity_xyz(data, self.name, variables)
+
+
+  def read_temperature_coefficients (self, data, variables):
+    """TC1 (1/K), TC2 (1/K^2), TNom, TMin, TMax (degC) of a Conductor or Resistor material (schemaVersion 4.0), as
+       in SPICE: R(T) = R(TNom) * (1 + TC1*(T-TNom) + TC2*(T-TNom)^2), so Rs scales with that factor and
+       Conductivity with its inverse. With TC1 or TC2, TNom, TMin and TMax are required: the valid range of the
+       data. Without them, the values don't depend on temperature."""
+    given = [key for key in ("TC1", "TC2", "TNom", "TMin", "TMax") if _present(data, key)]
+    self.tc1 = resolve_number(data, "TC1", 0, variables)
+    self.tc2 = resolve_number(data, "TC2", 0, variables)
+    self.tnom = self.tmin = self.tmax = None
+    self.has_temperature_coefficients = bool(given)
+    if not given:
+      return
+    label = element_label(data)
+    if not ({"TC1", "TC2"} & set(given)):
+      raise StackupError(f'{label}: {", ".join(given)} without TC1 or TC2')
+    missing = [key for key in ("TNom", "TMin", "TMax") if key not in given]
+    if missing:
+      raise StackupError(f'{label}: temperature coefficients need TNom, TMin and TMax (degC, the valid range of the '
+                         f'data); missing: {", ".join(missing)}')
+    if self.type not in ("CONDUCTOR", "RESISTOR"):
+      raise StackupError(f'{label}: temperature coefficients are supported on Conductor and Resistor materials only, '
+                         f'not on Type="{self.type.capitalize()}"')
+    self.tnom = resolve_number(data, "TNom", None, variables)
+    self.tmin = resolve_number(data, "TMin", None, variables)
+    self.tmax = resolve_number(data, "TMax", None, variables)
+    if not (self.tmin < self.tmax and self.tmin <= self.tnom <= self.tmax):
+      raise StackupError(f'{label}: TMin={self.tmin:g} < TMax={self.tmax:g} is required, with TNom={self.tnom:g} '
+                         'between them')
+    for limit in (self.tmin, self.tmax):
+      if self.temperature_factor(limit) <= 0:
+        raise StackupError(f'{label}: TC1/TC2 give a resistance of 0 or below at {limit:g} degC')
+
+
+  def temperature_factor (self, temperature):
+    """R(T) / R(TNom) at the temperature in degC: 1 + TC1*dT + TC2*dT^2, 1 without temperature coefficients."""
+    if not self.has_temperature_coefficients:
+      return 1.0
+    dt = float(temperature) - self.tnom
+    return 1.0 + self.tc1 * dt + self.tc2 * dt * dt
+
+
+  def sigma_at (self, temperature):
+    """Conductivity at the temperature in degC (S/m)."""
+    return self.sigma / self.temperature_factor(temperature)
+
+
+  def Rs_at (self, temperature):
+    """Sheet resistance at the temperature in degC (Ohm)."""
+    return self.Rs * self.temperature_factor(temperature)
+
+
+  def outside_valid_range (self, temperature):
+    """True if the material has temperature coefficients and the temperature (degC) is outside TMin..TMax."""
+    return self.has_temperature_coefficients and not (self.tmin <= float(temperature) <= self.tmax)
 
 
   def thermal_is_directional (self):
@@ -957,6 +1064,45 @@ class stackup_materials_list:
       if material.name.upper() == materialname.upper():
         found = material
     return found    
+
+
+  def at_temperature (self, temperature):
+    """The materials at the temperature in degC: copies of the materials with temperature coefficients, with
+       Conductivity and Rs at that temperature; the others unchanged. The list itself if no material has
+       temperature coefficients. temperature_lines() gives what a program should tell about it.
+    Args:
+        temperature (float): model temperature in degC
+    Returns:
+        stackup_materials_list
+    """
+    if not any(material.has_temperature_coefficients for material in self.materials):
+      return self
+    result = stackup_materials_list()
+    for material in self.materials:
+      if material.has_temperature_coefficients:
+        copied = copy.copy(material)
+        copied.sigma = material.sigma_at(temperature)
+        copied.Rs = material.Rs_at(temperature)
+        material = copied
+      result.append(material)
+    return result
+
+
+  def temperature_lines (self, temperature):
+    """What at_temperature() changes, as lines to print: which materials have values at the temperature, and a
+       line that starts with "WARNING:" if the temperature is outside the valid range of a material's data (the
+       value is extrapolated then). No lines if no material has temperature coefficients."""
+    changed = [material for material in self.materials if material.has_temperature_coefficients]
+    if not changed:
+      return []
+    lines = [f'Temperature {float(temperature):g} degC: conductivity and Rs from the temperature coefficients of '
+             f'{", ".join(material.name for material in changed)}']
+    outside = [f'{material.name} ({material.tmin:g} to {material.tmax:g} degC)' for material in changed
+               if material.outside_valid_range(temperature)]
+    if outside:
+      lines.append(f'WARNING: temperature {float(temperature):g} degC is outside the valid range of the temperature '
+                   f'coefficients of {", ".join(outside)}; the values are extrapolated')
+    return lines
 
 
 # -------------------- dielectrics ---------------------------
@@ -1592,8 +1738,9 @@ class metal_layer:
     zmin_attr = resolve_attr(data, "Zmin", None, variables)
     zmax_attr = resolve_attr(data, "Zmax", None, variables)
     # force to sheet if zero thickness (resolved-value compare, same convention whether Zmin/Zmax are absolute or offsets);
-    # compare the numbers, so "0.4" and "0.40" are equal too
-    if _same_number(zmin_attr, zmax_attr):
+    # compare the numbers, so "0.4" and "0.40" are equal too. Not a thermal-only layer, which is always a volume:
+    # _finalize_type_flags() stops it
+    if _same_number(zmin_attr, zmax_attr) and self.type != "THERMAL":
       self.type = "SHEET"
 
     self.is_used = False
@@ -1617,17 +1764,23 @@ class metal_layer:
 
 
   def _finalize_type_flags (self):
-    """Set thickness and is_via/is_metal/is_dielectric/is_sheet from self.type, and check sheet consistency.
+    """Set thickness and is_via/is_metal/is_dielectric/is_sheet/is_thermal from self.type, and check sheet and
+       thermal layer consistency.
        Requires self.zmin/self.zmax to already be concrete floats. Called from __init__ directly for
        absolute-position layers, or from resolve() once a Reference-based layer's offsets are resolved.
     """
     if self.type == "SHEET" and not self.zmin==self.zmax:
       raise StackupError(f'Layer {self.name} is defined as sheet layer, but zmax is different from zmin. This is not '
                          'valid!')
+    if self.type == "THERMAL" and not self.zmax > self.zmin:
+      raise StackupError(f'Layer {self.name} has Type="thermal", which is a volume: its Zmax must be above its Zmin.')
 
     self.thickness = self.zmax-self.zmin
     self.is_via = (self.type=="VIA")
-    self.is_metal = (self.type=="CONDUCTOR")
+    # a thermal-only layer (Type="thermal") is a body like a conductor in thermal models, and EM models leave it
+    # out (metal_layers_list.without_thermal_layers()), so it is also is_metal
+    self.is_thermal = (self.type=="THERMAL")
+    self.is_metal = (self.type=="CONDUCTOR") or self.is_thermal
     self.is_dielectric = (self.type=="DIELECTRIC")
     self.is_sheet = (self.type=="SHEET")
 
@@ -1710,6 +1863,7 @@ class metal_layers_list:
     self.highest = None   # metal with largest zmax value
     self.orphan_layers = []  # list with layers that have no direct neighbor above or below
     self.derived_layers = derived_layers_list()  # empty by default, populated by read_substrate() if XML has a DerivedLayers section
+    self.simulators = None    # kinds of simulation the stackup names in <Stackup Simulators="...">, None if none
     self.xml_filename = None  # stackup file name, set by read_substrate()
 
   def append (self, metal):
@@ -1734,6 +1888,23 @@ class metal_layers_list:
         found = metal
         break 
     return found  
+
+
+  def without_thermal_layers (self):
+    """The layers of an EM model: a list like this one without the thermal-only layers (Type="thermal"). The
+       layer objects are the same. Thermal-only layers are no neighbors of other layers (sort_and_evaluate()), so
+       above, below and the orphan layers stay right.
+    Returns:
+        metal_layers_list: this list itself if it has no thermal-only layer, else a new list
+    """
+    if not any(getattr(metal, "is_thermal", False) for metal in self.metals):
+      return self
+    em = copy.copy(self)
+    em.metals = [metal for metal in self.metals if not getattr(metal, "is_thermal", False)]
+    em.lowest = em.metals[0] if em.metals else None
+    em.highest = em.metals[-1] if em.metals else None
+    em.orphan_layers = [layer for layer in self.orphan_layers if not getattr(layer, "is_thermal", False)]
+    return em
 
 
   def getallbylayernumber (self, number_to_find):
@@ -1880,20 +2051,28 @@ class metal_layers_list:
 
     layer_group_id = _group_id_map(groups, "layers") if groups is not None else {}
 
-    # Build above/below relationships efficiently
+    # Build above/below relationships efficiently. A thermal-only layer (Type="thermal") is no neighbor: it is not
+    # in EM models, and in thermal models a body that touches or overlaps another one simply conducts heat into it
     for i, layer in enumerate(self.metals):
+        if getattr(layer, "is_thermal", False):
+            continue
         gid = layer_group_id.get(layer)
         # Layers above: all layers with zmin >= current zmax
         for other in self.metals[i+1:]:
+            if getattr(other, "is_thermal", False):
+                continue
             if abs(other.zmin - layer.zmax) < delta and _same_chiplet_scope(gid, layer_group_id.get(other)):
                 layer.above.append(other)
         # Layers below: all layers with zmax <= current zmin
         for other in self.metals[:i]:
+            if getattr(other, "is_thermal", False):
+                continue
             if abs(other.zmax - layer.zmin) < delta and _same_chiplet_scope(gid, layer_group_id.get(other)):
                 layer.below.append(other)
 
     # Identify orphan layers (no above or below)
-    self.orphan_layers = [layer for layer in self.metals if not layer.above and not layer.below]
+    self.orphan_layers = [layer for layer in self.metals
+                          if not layer.above and not layer.below and not getattr(layer, "is_thermal", False)]
 
 
 # -------------------- derived layers (boolean operations on other layers) ---------------------------
@@ -2051,22 +2230,37 @@ class derived_layers_list:
 
 # ----------- thermal tables -----------------
 
+# TemperatureUnit of a <Table> (schemaVersion 4.0) -> offset to kelvin. Without TemperatureUnit, kelvin: tables
+# written before the attribute existed keep their meaning.
+TABLE_TEMPERATURE_UNITS = {"K": 0.0, "C": 273.15}
+
+
 class thermal_table:
+    """A <Table> of thermal conductivity over temperature. points: (temperature in kelvin, value), ascending;
+       temperature_unit: the unit of the file's <Point Temperature>, "K" or "C"."""
     def __init__(self, xml_data, variables=None):
         if variables is None:
             variables = variables_list()
         self.name = resolve_required(xml_data, "Name", variables)
         self.points = []
 
+        unit = (xml_data.get("TemperatureUnit") or "K").strip().upper()
+        if unit not in TABLE_TEMPERATURE_UNITS:
+            raise StackupError(f'<Table Name="{self.name}" TemperatureUnit="{xml_data.get("TemperatureUnit")}">: '
+                               'use "C" (degC) or "K" (kelvin, also without TemperatureUnit)')
+        self.temperature_unit = unit
+        offset = TABLE_TEMPERATURE_UNITS[unit]
+
+        file_temperatures = []
         for point in xml_data.iter("Point"):
             T = resolve_number(point, "Temperature", None, variables)
             k = resolve_number(point, "Value", None, variables)
-            self.points.append((T, k))
+            file_temperatures.append(T)
+            self.points.append((T + offset, k))
 
         # Elmer interpolates between neighbouring points, so they must be in ascending temperature
         self.points.sort(key=lambda p: p[0])
-        temperatures = [T for T, _ in self.points]
-        repeated = sorted({T for T in temperatures if temperatures.count(T) > 1})
+        repeated = sorted({T for T in file_temperatures if file_temperatures.count(T) > 1})
         if repeated:
             raise StackupError(f'<Table Name="{self.name}"> has more than one <Point> at Temperature {repeated}')
 
@@ -2157,6 +2351,7 @@ def read_substrate (XML_filename, variable_overrides=None):
   # checked here and not in parse_substrate(), which an editor calls again after every change
   check_schema_version(substrate_root)
   check_unknown_names(substrate_root)
+  read_simulators(substrate_root)
 
   materials_list, dielectrics_list, metals_list = parse_substrate(substrate_root, variable_overrides)
   metals_list.xml_filename = XML_filename
@@ -2259,6 +2454,17 @@ def parse_substrate (substrate_root, variable_overrides=None):
   # resolve Reference-based layers (offsets from a Dielectric or another Layer edge) into absolute zmin/zmax
   metals_list.resolve_references(dielectrics_list)
 
+  # a thermal-only layer is a body in thermal models: its material needs a thermal conductivity
+  for metal in metals_list.metals:
+    if metal.is_thermal and str(metal.material).upper() != PEC_MATERIAL_NAME:
+      material = materials_list.get_by_name(metal.material)
+      if material is None:
+        raise StackupError(f'Layer {metal.name} has Type="thermal" and Material="{metal.material}", which is not in '
+                           '<Materials>.')
+      if not any(spec.is_table() or spec.value > 0 for spec in material.thermal_xyz):
+        raise StackupError(f'Layer {metal.name} has Type="thermal", but its material {material.name} has no thermal '
+                           'conductivity. Give the material a ThermalConductivity or a ThermalConductivityTable.')
+
   # detect a multi-chiplet stackup (interposer + side-by-side chiplet dies) purely from the
   # Reference graph - see dielectric_layers_list.detect_chiplet_groups(). Attached to
   # dielectrics_list rather than added as a new return value, same convention as
@@ -2305,5 +2511,7 @@ def parse_substrate (substrate_root, variable_overrides=None):
   # register metals with the enclosing dielectrics - chiplet-scoped, same reasoning as
   # sort_and_evaluate() above
   dielectrics_list.register_metals_inside (metals_list, chiplet_group_info)
+
+  metals_list.simulators = read_simulators(substrate_root, warn=False)
 
   return materials_list, dielectrics_list, metals_list

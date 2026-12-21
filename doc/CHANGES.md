@@ -4,6 +4,17 @@
 
 First version as a package of its own. The reader is the one of gds2palace 0.17.0 (stackup reader 1.11.1), the writer the one of setupEM (stackup writer 1.7.0).
 
+**New: stackup format 4.0**, as in the stackup reader 1.12.0 of gds2palace:
+
+- **Temperature coefficients** of metals and resistors (`TC1`, `TC2`, `TNom`, `TMin`, `TMax`). `materials.at_temperature(T)` gives the materials at a model temperature in °C, `materials.temperature_lines(T)` the lines to show about it, with a warning outside the valid range.
+- **Simulators** on `<Stackup>`: the kinds of simulation a file is made for (`FDTD`, `FEM_EM`, `FEM_thermal`). `layers.simulators` and `reader.simulator_note()`.
+- **Thermal-only layers** (`Type="thermal"`), left out of EM models by `layers.without_thermal_layers()`.
+- **Table temperatures in °C** with `TemperatureUnit="C"` on `<Table>`.
+- The writer checks the new attributes and stamps the 4.0 comment when a file uses them.
+- New example [06](../examples/06_temperature_coefficients_and_simulators_schemaVersion4.0.xml): the stackup of example 04 with these features.
+
+**Examples**: the comments in files 01 to 04 corrected for readers in a text editor (paths that only fit gds2palace, the resistor comment in front of the resistor layers, "example n of 4").
+
 **Changed**, compared with those two:
 
 - **Errors are exceptions.** A bad file raises `StackupError`. Before, the reader printed a message and ended the program.

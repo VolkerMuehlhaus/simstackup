@@ -2,6 +2,8 @@
 
 Runs only where the repository of gds2palace is next to this one. Its reader is loaded from there and not as the
 installed gds2palace, which can be the stand-in of gds2sim and then uses simstackup itself.
+SIMSTACKUP_COMPARE_READER names another util_stackup_reader.py, for instance of a gds2palace branch that is checked
+out elsewhere and has the stackup format that simstackup reads.
 """
 import glob
 import importlib.util
@@ -14,7 +16,8 @@ from simstackup import StackupError, reader
 
 WORKSPACE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 REPOSITORIES = ["gds2palace_ihp_sg13g2", "openems_ihp_sg13g2", "setupEM", "chiplet_xml_composer"]
-OLD_READER = os.path.join(WORKSPACE, "gds2palace_ihp_sg13g2", "workflow", "gds2palace", "util_stackup_reader.py")
+OLD_READER = os.environ.get("SIMSTACKUP_COMPARE_READER") or os.path.join(
+    WORKSPACE, "gds2palace_ihp_sg13g2", "workflow", "gds2palace", "util_stackup_reader.py")
 
 if not os.path.isfile(OLD_READER):
     pytest.skip("the repository gds2palace_ihp_sg13g2 is not next to this one", allow_module_level=True)
@@ -22,6 +25,11 @@ if not os.path.isfile(OLD_READER):
 spec = importlib.util.spec_from_file_location("gds2palace_stackup_reader", OLD_READER)
 old = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(old)
+
+if old.SUPPORTED_SCHEMA_VERSION != reader.SUPPORTED_SCHEMA_VERSION:
+    pytest.skip(f"the reader of gds2palace in {OLD_READER} has stackup format {old.SUPPORTED_SCHEMA_VERSION}, "
+                f"simstackup {reader.SUPPORTED_SCHEMA_VERSION}: name one with SIMSTACKUP_COMPARE_READER",
+                allow_module_level=True)
 
 
 def stackup_files():

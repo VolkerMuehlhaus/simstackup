@@ -50,6 +50,10 @@ Each name must be a `<Variable>` of the file, and the value must be in its allow
 | `density` | density |
 | `thermalcond`, `thermaltable` | thermal conductivity: a number, or a table over temperature |
 | `thermal_xyz` | thermal conductivity for x, y and z, each a number or a table |
+| `tc1`, `tc2`, `tnom`, `tmin`, `tmax`, `has_temperature_coefficients` | temperature coefficients (1/K, 1/K²) and their temperatures in °C |
+| `sigma_at(T)`, `Rs_at(T)`, `outside_valid_range(T)` | values at a temperature in °C |
+
+`materials.at_temperature(T)` gives the materials at a model temperature in °C: copies of those with temperature coefficients, with `sigma` and `Rs` at that temperature. `materials.temperature_lines(T)` gives the lines your program should show about it; a line that starts with `WARNING:` says that the temperature is outside the range of the data.
 
 **Dielectrics** (`dielectric_layers_list`): `.dielectrics`, `.get_by_name(name)`, `.get_boundary_layers()`. Each dielectric has `name`, `material`, `zmin`, `zmax`, `thickness`, `priority`, `gdsboundary` (the layer with its outline, or `None`) and `metals_inside`.
 
@@ -61,8 +65,10 @@ Each name must be a `<Variable>` of the file, and the value must be in its allow
 | `layernum` | identifies the layer, a **text**, see below |
 | `gds_layernum`, `datatype` | what is read from the layout |
 | `zmin`, `zmax`, `thickness` | height |
-| `is_metal`, `is_via`, `is_sheet`, `is_dielectric` | what it is |
+| `is_metal`, `is_via`, `is_sheet`, `is_dielectric`, `is_thermal` | what it is; `is_thermal`: a layer of thermal models only |
 | `above`, `below` | the neighbouring layers |
+
+`layers.without_thermal_layers()` is the list of an EM model, without the thermal-only layers. `layers.simulators` is the list of kinds of simulation the file is made for (`FDTD`, `FEM_EM`, `FEM_thermal`), or `None`; `reader.simulator_note(layers, kind)` gives the warning for a model of another kind, or `None`.
 
 **Derived layers** are in `layers.derived_layers`: the definitions only. simstackup reads no layout, so your program calculates the shapes. `get_ordered()` gives them in an order in which each one can be calculated.
 

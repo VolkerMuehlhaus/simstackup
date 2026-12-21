@@ -2,7 +2,7 @@
 <Stackup schemaVersion="3.1">
   <!-- Created/modified using the XML Stackup Editor in setupEM -->
   <!-- ============================================================ -->
-  <!-- File description: XML stackup format example 3 of 4: Variables and
+  <!-- File description: XML stackup format example 3: Variables and
   "="-expressions (schemaVersion 3.1). Same stackup as example 2, with a
   Variables block replacing several literal attribute values.
   See README.md in this folder. -->

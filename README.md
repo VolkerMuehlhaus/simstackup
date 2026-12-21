@@ -53,7 +53,7 @@ for problem in simstackup.validate_stackup(tree.getroot()):
 - [Stackup XML format](doc/XML_stackup_format.md): every element and attribute
 - [Derived layers](doc/derived_layers.md): layers that are calculated from other layers
 - [Evolution of the format](doc/evolution_of_stackup_file_format.md): why the format looks as it does
-- [Examples](examples/README.md): five files, from the simplest format to the latest
+- [Examples](examples/README.md): six files, from the simplest format to the latest
 - [Python API](doc/python_api.md): how to read, change and write files
 - [Changes](doc/CHANGES.md)
 

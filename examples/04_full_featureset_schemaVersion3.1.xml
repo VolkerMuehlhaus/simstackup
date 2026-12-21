@@ -2,12 +2,13 @@
 <Stackup schemaVersion="3.1">
   <!-- Created/modified using the XML Stackup Editor in setupEM -->
   <!-- ============================================================ -->
-  <!-- File description: XML stackup format example 4 of 4: full feature set
+  <!-- File description: XML stackup format example 4: full feature set
   (schemaVersion 3.1). Reference-relative positioning + Variables/expressions
   + DerivedLayers (resistor recognition layers) + Tables (two real Si
   thermal-conductivity datasets, selected via a string Variable).
   See README.md in this folder. -->
-  <!-- Based on ../derived_layers_and_resistors/SG13G2_resistors_200um.xml,
+  <!-- Based on more_examples/derived_layers_and_resistors/SG13G2_resistors_200um.xml
+  of gds2palace,
   combining every feature demonstrated separately in files 01-03 of this
   folder, plus the two features that don't bump schemaVersion on their own:
     - Reference-relative positioning (Dielectrics and Layers)      -> "3.0"
@@ -19,10 +20,10 @@
       real Si thermal-conductivity datasets (literature vs. IHP-measured),
       with Substrate's and EPI's ThermalConductivityTable both picking the
       table via a string Variable ("thermal_table_choice") instead
-      of a hardcoded name. This enables switching datasets.       
+      of a hardcoded name. This enables switching datasets.
   Requires gds2palace util_stackup_reader.py 1.7.0 or newer.
   See ../doc/XML_stackup_format.md (full reference)
-  and derived_layers.md (DerivedLayers reference). -->
+  and ../doc/derived_layers.md (DerivedLayers reference). -->
   <Variables>
     <Variable Name="air_thickness" Value="200.0000" />
     <Variable Name="total_thickness" Value="200.0000" />
@@ -69,7 +70,6 @@
       <Dielectric Name="Substrate" Material="Substrate" Thickness="=bulk_thickness" />
     </Dielectrics>
     <Layers>
-      <!-- SG13G2 resistors created from derived layers defined in DerivedLayers section below-->
       <Layer Name="TopMetal2" Type="conductor" Reference="TopVia2" ReferenceEdge="Top" Material="TopMetal2" Layer="134" Zmin="0.0000" Zmax="3.0000" />
       <Layer Name="TopVia2" Type="via" Reference="TopMetal1" ReferenceEdge="Top" Material="TopVia2" Layer="133" Zmin="0.0000" Zmax="2.8000" />
       <Layer Name="TopMetal1" Type="conductor" Reference="TopVia1" ReferenceEdge="Top" Material="TopMetal1" Layer="126" Zmin="0.0000" Zmax="2.0000" />
@@ -86,6 +86,7 @@
       <Layer Name="Via1" Type="via" Reference="Metal1" ReferenceEdge="Top" Material="Via1" Layer="19" Zmin="0.0000" Zmax="0.5400" />
       <Layer Name="Metal1" Type="conductor" Reference="Cont" ReferenceEdge="Top" Material="Metal1" Layer="8" Zmin="0.0000" Zmax="0.4200" />
       <Layer Name="Cont" Type="via" Reference="Activ" ReferenceEdge="Top" Material="Cont" Layer="6" Zmin="0.0000" Zmax="0.6400" />
+      <!-- SG13G2 resistors as resistive sheets on the derived layers RHIGH, RPPD and RSIL (DerivedLayers below) -->
       <Layer Name="RHIGH" Type="sheet" Reference="Activ" ReferenceEdge="Top" Material="RHIGH" Layer="312" Zmin="0.0000" Zmax="0.0000" />
       <Layer Name="RPPD" Type="sheet" Reference="Activ" ReferenceEdge="Top" Material="RPPD" Layer="313" Zmin="0.0000" Zmax="0.0000" />
       <Layer Name="RSIL" Type="sheet" Reference="Activ" ReferenceEdge="Top" Material="RSIL" Layer="314" Zmin="0.0000" Zmax="0.0000" />
