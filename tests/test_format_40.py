@@ -285,5 +285,6 @@ def test_example_06_is_example_04_with_the_features_of_40():
         assert [v for p in points_06 for v in p] == pytest.approx([v for p in points_04 for v in p])
     assert layers_06.simulators == ["FEM_EM", "FEM_thermal"]
     assert [m.name for m in layers_06.metals if m.is_thermal] == ["HEAT_TRANSISTOR"]
-    assert materials_06.get_by_name("TopMetal2").sigma_at(125) == pytest.approx(30.3e6 / (1 + 0.0038 * (125 - 26.85)))
+    assert materials_06.get_by_name("TopMetal2").sigma_at(125) == pytest.approx(30.3e6 / (1 + 0.0038 * (125 - 27)))
+    assert materials_06.get_by_name("RHIGH").Rs_at(125) == pytest.approx(1360 * (1 - 2.3e-3 * 98 + 2.1e-6 * 98 ** 2))
     assert reader.simulator_note(layers_06, "FDTD").startswith("WARNING:")

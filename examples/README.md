@@ -323,21 +323,22 @@ z values and materials as file 04, plus one layer.
   for: FEM models for EM (Palace, Elmer) and for heat (Elmer). The kinds are `FDTD`, `FEM_EM` and `FEM_thermal`.
   An openEMS model (FDTD) with this file gets a warning, not an error. `layers.simulators` is the list,
   `simstackup.reader.simulator_note(layers, "FDTD")` the warning.
-- **Temperature coefficients.** The metals have `TC1`, `TNom`, `TMin` and `TMax`:
+- **Temperature coefficients.** The metals and resistors have `TC1` (the resistors also `TC2`), `TNom`, `TMin` and `TMax`:
 
   ```xml
   <Material Name="TopMetal2" Type="Conductor" Conductivity="30300000.0" ThermalConductivity="237"
-            TC1="0.0038" TNom="26.85" TMin="-40" TMax="125" Color="ff8000" />
+            TC1="0.0038" TNom="27" TMin="-40" TMax="125" Color="ff8000" />
   ```
 
-  `Conductivity` is the value at `TNom`. The values are the temperature coefficients of the sheet resistance in
-  the IHP SG13G2 process specification, as in the IHP Open PDK example
-  `ihp-sg13g2/libs.tech/palace/more_examples/EM_temperature_coefficient`. The vias have none.
-  `materials.at_temperature(125)` returns the materials with the conductivity at 125 °C, and
+  `Conductivity` is the value at `TNom`, 27 °C, the temperature of the measurements in the IHP SG13G2 open source
+  Process Specification Rev. 1.2. The values are the temperature coefficients of the sheet resistance there
+  (section 2.13). The poly resistors RSIL, RPPD and RHIGH have `TC1` and `TC2` (sections 2.7 to 2.9), for `Rs`.
+  The vias have none.
+  `materials.at_temperature(125)` returns the materials with the conductivity and sheet resistance at 125 °C, and
   `materials.temperature_lines(125)` the lines a program prints about it:
 
   ```
-  Temperature 125 degC: conductivity and Rs from the temperature coefficients of Metal1, Metal2, Metal3, Metal4, Metal5, TopMetal1, TopMetal2
+  Temperature 125 degC: conductivity and Rs from the temperature coefficients of Metal1, Metal2, Metal3, Metal4, Metal5, TopMetal1, TopMetal2, RSIL, RPPD, RHIGH
   ```
 
   Outside `TMin` to `TMax` they add a line that starts with `WARNING:`, and the values are extrapolated.

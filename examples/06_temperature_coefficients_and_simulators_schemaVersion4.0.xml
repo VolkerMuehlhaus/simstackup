@@ -6,8 +6,9 @@
     - Simulators on <Stackup>: the kinds of simulation this file is made for.
       This is a FEM stackup for EM (Palace, Elmer) and thermal (Elmer) models.
       An FDTD model (openEMS) with this file gets a warning.
-    - Temperature coefficients (TC1, TNom, TMin, TMax) on the metals: a model
-      that sets a temperature gets their conductivity at that temperature.
+    - Temperature coefficients (TC1, TC2, TNom, TMin, TMax) on the metals and
+      resistors: a model that sets a temperature gets their conductivity and
+      sheet resistance at that temperature.
     - A thermal-only layer (Type="thermal"): HEAT_TRANSISTOR, the heat source
       target of thermal models. EM models leave it out.
     - Table temperatures in degC (TemperatureUnit="C" on <Table>).
@@ -23,17 +24,17 @@
   </Variables>
   <Materials>
     <Material Name="Activ" Type="Conductor" Conductivity="357141.0" ThermalConductivity="50" Color="00ff00" />
-    <!-- Temperature coefficients of the metals: TC1 of the sheet resistance in the IHP SG13G2 process
-         specification, as in the IHP Open PDK example ihp-sg13g2/libs.tech/palace/more_examples/EM_temperature_coefficient.
-         TNom 26.85 degC (300 K) is the temperature of the conductivities. Valid from -40 to 125 degC.
-         No data for the vias: their conductivity stays the same. -->
-    <Material Name="Metal1" Type="Conductor" Conductivity="21640000.0" ThermalConductivity="237" TC1="0.0034" TNom="26.85" TMin="-40" TMax="125" Color="39bfff" />
-    <Material Name="Metal2" Type="Conductor" Conductivity="23190000.0" ThermalConductivity="237" TC1="0.0035" TNom="26.85" TMin="-40" TMax="125" Color="ccccd9" />
-    <Material Name="Metal3" Type="Conductor" Conductivity="23190000.0" ThermalConductivity="237" TC1="0.0035" TNom="26.85" TMin="-40" TMax="125" Color="d80000" />
-    <Material Name="Metal4" Type="Conductor" Conductivity="23190000.0" ThermalConductivity="237" TC1="0.0035" TNom="26.85" TMin="-40" TMax="125" Color="93e837" />
-    <Material Name="Metal5" Type="Conductor" Conductivity="23190000.0" ThermalConductivity="237" TC1="0.0035" TNom="26.85" TMin="-40" TMax="125" Color="dcd146" />
-    <Material Name="TopMetal1" Type="Conductor" Conductivity="27800000.0" ThermalConductivity="237" TC1="0.0037" TNom="26.85" TMin="-40" TMax="125" Color="ffe6bf" />
-    <Material Name="TopMetal2" Type="Conductor" Conductivity="30300000.0" ThermalConductivity="237" TC1="0.0038" TNom="26.85" TMin="-40" TMax="125" Color="ff8000" />
+    <!-- Temperature coefficients of the metals: TC1 of the sheet resistance in the IHP SG13G2 open source
+         Process Specification Rev. 1.2, section 2.13. TNom 27 degC: the temperature of the measurements there
+         (T0 = 27 degC, 300 K), and of the conductivities and sheet resistances in this file. Valid from -40 to
+         125 degC. No data for the vias: their conductivity stays the same. -->
+    <Material Name="Metal1" Type="Conductor" Conductivity="21640000.0" ThermalConductivity="237" TC1="0.0034" TNom="27" TMin="-40" TMax="125" Color="39bfff" />
+    <Material Name="Metal2" Type="Conductor" Conductivity="23190000.0" ThermalConductivity="237" TC1="0.0035" TNom="27" TMin="-40" TMax="125" Color="ccccd9" />
+    <Material Name="Metal3" Type="Conductor" Conductivity="23190000.0" ThermalConductivity="237" TC1="0.0035" TNom="27" TMin="-40" TMax="125" Color="d80000" />
+    <Material Name="Metal4" Type="Conductor" Conductivity="23190000.0" ThermalConductivity="237" TC1="0.0035" TNom="27" TMin="-40" TMax="125" Color="93e837" />
+    <Material Name="Metal5" Type="Conductor" Conductivity="23190000.0" ThermalConductivity="237" TC1="0.0035" TNom="27" TMin="-40" TMax="125" Color="dcd146" />
+    <Material Name="TopMetal1" Type="Conductor" Conductivity="27800000.0" ThermalConductivity="237" TC1="0.0037" TNom="27" TMin="-40" TMax="125" Color="ffe6bf" />
+    <Material Name="TopMetal2" Type="Conductor" Conductivity="30300000.0" ThermalConductivity="237" TC1="0.0038" TNom="27" TMin="-40" TMax="125" Color="ff8000" />
     <Material Name="TopVia2" Type="Conductor" Conductivity="3143000.0" ThermalConductivity="174" Color="ff8000" />
     <Material Name="TopVia1" Type="Conductor" Conductivity="2191000.0" ThermalConductivity="174" Color="ffe6bf" />
     <Material Name="Via4" Type="Conductor" Conductivity="1660000.0" ThermalConductivity="174" Color="deac5e" />
@@ -49,9 +50,11 @@
     <Material Name="Vmim" Type="Conductor" Conductivity="2191000.0" ThermalConductivity="174" Color="ffe6bf" />
     <Material Name="MIM" Type="Conductor" Conductivity="500000.0" ThermalConductivity="237" Color="e6ffbf" />
     <Material Name="LOWLOSS" Type="Conductor" Conductivity="1E10" ThermalConductivity="100" Color="ff0000" />
-    <Material Name="RSIL" Type="Resistor" Rs="7" Color="d0d0d0" />
-    <Material Name="RPPD" Type="Resistor" Rs="260" Color="d0d0d0" />
-    <Material Name="RHIGH" Type="Resistor" Rs="1360" Color="d0d0d0" />
+    <!-- Temperature coefficients of the poly resistors: TC1 and TC2 in the same process specification,
+         sections 2.7 to 2.9 (ppm/K and ppm/K^2 there), TNom 27 degC. -->
+    <Material Name="RSIL" Type="Resistor" Rs="7" TC1="0.0031" TC2="3e-7" TNom="27" TMin="-40" TMax="125" Color="d0d0d0" />
+    <Material Name="RPPD" Type="Resistor" Rs="260" TC1="0.00017" TC2="4e-7" TNom="27" TMin="-40" TMax="125" Color="d0d0d0" />
+    <Material Name="RHIGH" Type="Resistor" Rs="1360" TC1="-0.0023" TC2="2.1e-6" TNom="27" TMin="-40" TMax="125" Color="d0d0d0" />
   </Materials>
   <ELayers LengthUnit="um">
     <Dielectrics>
