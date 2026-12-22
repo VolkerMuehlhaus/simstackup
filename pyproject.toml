@@ -13,6 +13,11 @@ readme = "README.md"
 requires-python = ">=3.9"
 dependencies = []
 
+[project.urls]
+Homepage = "https://github.com/VolkerMuehlhaus/simstackup"
+Repository = "https://github.com/VolkerMuehlhaus/simstackup"
+Changelog = "https://github.com/VolkerMuehlhaus/simstackup/blob/main/doc/CHANGES.md"
+
 [tool.setuptools.dynamic]
 version = { attr = "simstackup.__version__" }
 

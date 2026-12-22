@@ -16,13 +16,15 @@ It needs only Python 3.9 or newer, no other packages. It doesn't read layouts, h
 
 ## Install
 
-simstackup is not on PyPI yet. From a clone of this repository:
+```
+pip install simstackup
+```
 
-```
-pip install -e .
-```
+To work on simstackup itself, from a clone of this repository: `pip install -e .`
 
 ## Use
+
+With a file from the folder [examples](https://github.com/VolkerMuehlhaus/simstackup/blob/main/examples/README.md):
 
 ```python
 import simstackup
@@ -50,15 +52,15 @@ for problem in simstackup.validate_stackup(tree.getroot()):
 
 ## Documentation
 
-- [Stackup XML format](doc/XML_stackup_format.md): every element and attribute
-- [Derived layers](doc/derived_layers.md): layers that are calculated from other layers
-- [Evolution of the format](doc/evolution_of_stackup_file_format.md): why the format looks as it does
-- [Examples](examples/README.md): six files, from the simplest format to the latest
-- [Python API](doc/python_api.md): how to read, change and write files
-- [Changes](doc/CHANGES.md)
+- [Stackup XML format](https://github.com/VolkerMuehlhaus/simstackup/blob/main/doc/XML_stackup_format.md): every element and attribute
+- [Derived layers](https://github.com/VolkerMuehlhaus/simstackup/blob/main/doc/derived_layers.md): layers that are calculated from other layers
+- [Evolution of the format](https://github.com/VolkerMuehlhaus/simstackup/blob/main/doc/evolution_of_stackup_file_format.md): why the format looks as it does
+- [Examples](https://github.com/VolkerMuehlhaus/simstackup/blob/main/examples/README.md): six files, from the simplest format to the latest
+- [Python API](https://github.com/VolkerMuehlhaus/simstackup/blob/main/doc/python_api.md): how to read, change and write files
+- [Changes](https://github.com/VolkerMuehlhaus/simstackup/blob/main/doc/CHANGES.md)
 
 ## License
 
-Apache 2.0, see [LICENSE](LICENSE). Programs with other licenses can use simstackup, also commercial ones.
+Apache 2.0, see [LICENSE](https://github.com/VolkerMuehlhaus/simstackup/blob/main/LICENSE). Programs with other licenses can use simstackup, also commercial ones.
 
 The code was first published in gds2palace and setupEM under GPL-3. Its author, Volker Mühlhaus, publishes it here under Apache 2.0.

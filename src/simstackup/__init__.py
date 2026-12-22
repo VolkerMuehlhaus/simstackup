@@ -22,7 +22,7 @@ A file that can't be used raises StackupError. simstackup.reader has all classes
 simstackup.writer edits, checks and saves stackup files.
 """
 
-__version__ = "0.1.0.dev0"
+__version__ = "0.1.0b1"
 
 from . import reader, writer
 from .messages import StackupError, StackupWarning
