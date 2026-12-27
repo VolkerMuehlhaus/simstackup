@@ -25,6 +25,11 @@ def tree_of(text):
   return ET.ElementTree(ET.parse(io.StringIO(text), parser=reader.comment_preserving_parser()).getroot())
 
 
+def flat(pairs):
+  """The numbers of a list of pairs in one list: pytest.approx() takes no list of pairs."""
+  return [number for pair in pairs for number in pair]
+
+
 def heights(stackup):
   _, dielectrics, layers = stackup
   values = {("D", d.name): (d.zmin, d.zmax) for d in dielectrics.dielectrics}
@@ -62,7 +67,7 @@ def test_examples_to_every_version(filename, version, tmp_path):
     assert material.sigma == pytest.approx(original.sigma) and material.Rs == pytest.approx(original.Rs)
     assert material.eps == original.eps
     if material.thermaltable is not None:
-      assert material.thermaltable.points == pytest.approx(original.thermaltable.points)
+      assert flat(material.thermaltable.points) == pytest.approx(flat(original.thermaltable.points))
 
 
 @pytest.mark.parametrize("number", ["02", "03", "04", "06"])
@@ -144,7 +149,7 @@ def test_format_40_to_32():
   materials, _, layers = reader.parse_substrate(root)
   assert materials.get_by_name("Cu").sigma == 5e7 and materials.get_by_name("Film").Rs == 25
   # the table in kelvin, also the point that is an expression
-  assert materials.get_by_name("Si").thermaltable.points == pytest.approx([(298.15, 83), (400.0, 60)])
+  assert flat(materials.get_by_name("Si").thermaltable.points) == pytest.approx([298.15, 83, 400.0, 60])
   assert root.find(".//Point").get("Temperature") == "=(t)+273.15"
   # the thermal-only layer is gone with its comment, the layer on it keeps its height
   assert layers.getbylayername("FILM_BODY") is None
@@ -224,7 +229,8 @@ def test_dielectrics_that_are_no_plain_stack():
   root = tree.getroot()
   assert writer.required_schema_version(root) == "2.0"
   assert all("Thickness" not in el.attrib and "Reference" not in el.attrib for el in root.iter("Dielectric"))
-  assert heights(reader.parse_substrate(root)) == pytest.approx(before)
+  after = heights(reader.parse_substrate(root))
+  assert list(after) == list(before) and flat(after.values()) == pytest.approx(flat(before.values()))
   assert any(note.startswith("WARNING:") and "no plain stack" in note for note in notes)
 
 
