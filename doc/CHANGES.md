@@ -15,6 +15,8 @@ First version as a package of its own. The reader is the one of gds2palace 0.17.
 
 **New: writing an older format.** `simstackup.downgrade_file("stackup.xml", "stackup_2.0.xml", "2.0")`, or the command `stackup_downgrade stackup.xml 2.0`, writes a file in an older format (3.2, 3.1, 3.0 or 2.0) for a program that can't read the newer one. Variables become their values, references become heights, table temperatures in °C become kelvin. What the older format can't describe is removed, with a warning. See [Writing an older format](python_api.md#writing-an-older-format).
 
+**Changed: `layernum` knows its layer and datatype.** `layernum` of a stackup layer and of a derived layer, the operands of a derived layer and `gdsboundary` of a dielectric are a `layer_key`: a whole number with `number`, `datatype` and `text` (`68/20`). Before, `layernum` was a text. It can be compared with the layer number of a polygon without `int()` or `str()`. Programs written for the text keep working, except where the text is the key of a dictionary. `getbylayernumber()` also takes `"68/20"` or `(68, 20)`. See [Python API](python_api.md#which-layer-layer_key).
+
 **Examples**: the comments in files 01 to 04 corrected for readers in a text editor (paths that only fit gds2palace, the resistor comment in front of the resistor layers, "example n of 4").
 
 **Changed**, compared with those two:
