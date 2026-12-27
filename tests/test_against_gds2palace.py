@@ -46,6 +46,8 @@ def plain(value, seen=None):
     """An object of either reader as plain data: its class name and attributes. An object that came before is given
     by its number, because layers point at each other."""
     seen = {} if seen is None else seen
+    if isinstance(value, reader.layer_key):
+        return str(value)   # a text in the reader of gds2palace, a number that knows layer and datatype here
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
     if isinstance(value, (list, tuple, set)) and not hasattr(value, "__dict__"):

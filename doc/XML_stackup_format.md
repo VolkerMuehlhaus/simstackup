@@ -455,6 +455,8 @@ datatype. 68/20 is `10006800020`, i.e. 1 | 00068 | 00020. For checking and debug
 - A stackup layer has `metal.gds_layernum` and `metal.datatype`;
   `metals_list.get_layer_datatypes()` gives them for all layers.
 - `simstackup.reader.layer_text(id)` writes an id as `68/20`.
+- `metal.layernum` is a `layer_key`: this number, with `number`, `datatype` and `text` (`68/20`), see
+  [Python API](python_api.md#which-layer-layer_key).
 - `allpolygons.print_layers(metals_list)` prints what was read into which layer:
 
 ```

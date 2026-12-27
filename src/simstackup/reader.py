@@ -486,6 +486,97 @@ def layer_text (layer_id_value):
   return str(number) if datatype is None else f"{number}/{datatype}"
 
 
+class layer_key (int):
+  """Which layer of the layout: a GDS layer number with its datatype, or without one (datatype None) for a layer
+     that is read from the datatypes that the model sets.
+
+         layer_key(134)   layer_key(68, 20)   layer_key.of("68/20")   layer_key.of((68, 20))
+
+     key.number and key.datatype are the two parts, key.text is "134" or "68/20".
+
+     It is a whole number, so it can be compared, sorted, used as the key of a dictionary and stored as before: the
+     layer number, or with a datatype the layer id that holds both (see LAYER_ID_BASE; 68/20 is 10006800020).
+     layernum of a stackup layer was a text before ("134"). So that programs written for that keep working, a
+     layer_key is also equal to a text with the same meaning: layer_key(134) == "134". Only as the key of a
+     dictionary or in a set, a text is not found: use the layer_key or the number there.
+  """
+  __slots__ = ()
+
+  def __new__ (cls, number, datatype=None):
+    try:
+      number = int(number)
+      datatype = None if datatype is None else int(datatype)
+    except (TypeError, ValueError):
+      raise StackupError(f'{number!r}, {datatype!r} is no GDS layer number and datatype') from None
+    if number < 0 or (datatype is not None and not (0 <= datatype < LAYER_ID_FACTOR and number < LAYER_ID_FACTOR)):
+      raise StackupError(f'{number}/{datatype} is no valid GDS layer/datatype')
+    return super().__new__(cls, layer_id(number, datatype))
+
+  @classmethod
+  def of (cls, value):
+    """The layer_key of what a program has: a layer_key, a number (134), a layer id (10006800020), a text ("134",
+       "68/20", "10006800020") or a pair (68, 20) or (134, None). StackupError for anything else."""
+    if isinstance(value, cls):
+      return value
+    if isinstance(value, (tuple, list)) and len(value) == 2:
+      return cls(value[0], value[1])
+    if isinstance(value, str) and "/" in value:
+      number, _, datatype = value.partition("/")
+      return cls(number.strip(), datatype.strip())
+    try:
+      whole = int(value)
+      if isinstance(value, float) and whole != value:
+        raise ValueError
+    except (TypeError, ValueError, OverflowError):
+      raise StackupError(f'{value!r} is no GDS layer') from None
+    if whole < 0:
+      raise StackupError(f'{value!r} is no GDS layer')
+    return cls(*split_layer_id(whole))
+
+  @property
+  def number (self):
+    """The GDS layer number."""
+    return split_layer_id(self)[0]
+
+  @property
+  def datatype (self):
+    """The GDS datatype, or None: the layer is read from the datatypes that the model sets."""
+    return split_layer_id(self)[1]
+
+  @property
+  def text (self):
+    """ "134", or "68/20" with a datatype."""
+    return layer_text(self)
+
+  def __eq__ (self, other):
+    if isinstance(other, str):
+      try:
+        other = layer_key.of(other)
+      except StackupError:
+        return False
+    return int.__eq__(self, other)
+
+  def __ne__ (self, other):
+    result = self.__eq__(other)
+    return result if result is NotImplemented else not result
+
+  __hash__ = int.__hash__
+
+  def __repr__ (self):
+    number, datatype = split_layer_id(self)
+    return f"layer_key({number})" if datatype is None else f"layer_key({number}, {datatype})"
+
+  __str__ = int.__repr__   # the digits, as the text that layernum was
+
+
+def _layer_key_or_none (value):
+  """layer_key.of(value), or None for something that is no layer: a search for it finds nothing."""
+  try:
+    return layer_key.of(value)
+  except StackupError:
+    return None
+
+
 def resolve_layer_id (data, key, datatype_key, variables):
   """Layer id from a layer number attribute and its optional datatype attribute, as text like
      resolve_int_attr(); None if the layer number attribute is absent."""
@@ -1182,7 +1273,7 @@ class dielectric_layer:
     self.is_top = False
     self.is_bottom = False
     # optional entry in stackup file; a layer id with BoundaryDatatype (see layer_id())
-    self.gdsboundary = resolve_layer_id(data, "Boundary", "BoundaryDatatype", variables)
+    self.gdsboundary = _layer_key_or_none(resolve_layer_id(data, "Boundary", "BoundaryDatatype", variables))
     self.priority = resolve_priority(data, variables)  # where dielectrics overlap, the higher one wins
 
     self.metals_inside = [] # metals that are located inside this dielectric, set by function
@@ -1719,13 +1810,14 @@ class metal_layer:
     if variables is None:
       variables = variables_list()
     self.name = resolve_required(data, "Name", variables)
-    # layernum identifies the layer everywhere. With a Datatype it is a layer id that holds both (see
-    # layer_id()); gds_layernum and datatype are what is read from the layout
+    # layernum identifies the layer everywhere: a layer_key, a whole number that knows its GDS layer number and
+    # datatype. With a Datatype it is a layer id that holds both (see layer_id()); gds_layernum and datatype
+    # are what is read from the layout
     resolve_required(data, "Layer", variables)
     self.gds_layernum = resolve_int_attr(data, "Layer", variables)
     datatype = resolve_int_attr(data, "Datatype", variables)
     self.datatype = int(datatype) if datatype is not None else None
-    self.layernum = resolve_layer_id(data, "Layer", "Datatype", variables)
+    self.layernum = layer_key.of(resolve_layer_id(data, "Layer", "Datatype", variables))
     self.type = resolve_required(data, "Type", variables).upper()
     self.material = resolve_required(data, "Material", variables)
 
@@ -1839,7 +1931,7 @@ class metal_layer:
       above_names.append(layer.name)
 
 
-    mystr = '      Metal Name=' + self.name + ' Layer=' + self.layernum  + \
+    mystr = '      Metal Name=' + self.name + ' Layer=' + str(self.layernum)  + \
             ' Type=' + self.type + ' Material=' + self.material + \
             ' Zmin=' +  str(self.zmin) + ' Zmax=' +  str(self.zmax) + \
             ' below=' + str(below_names) + ' above=' + str(above_names)
@@ -1877,14 +1969,16 @@ class metal_layers_list:
   def getbylayernumber (self, number_to_find):
     """Find metal layer by layer number, returns first match
     Args:
-        number_to_find (int): layer number to find
+        number_to_find: layer number to find: a number, a layer_key or anything that layer_key.of() takes,
+          e.g. 134, "134", "68/20", (68, 20)
     Returns:
         metal_layer: metal layer with that layer number
     """
     
+    key = _layer_key_or_none(number_to_find)
     found = None
     for metal in self.metals:
-      if metal.layernum == str(number_to_find):
+      if key is not None and metal.layernum == key:
         found = metal
         break 
     return found  
@@ -1910,14 +2004,15 @@ class metal_layers_list:
   def getallbylayernumber (self, number_to_find):
     """returns all metals by layer number as list, finds multiple metals mapped to same number
     Args:
-        number_to_find (int): layer number to find
+        number_to_find: layer number to find, as for getbylayernumber()
     Returns:
         list: list of metal_layer with that layer number, None if not found
     """
          
+    key = _layer_key_or_none(number_to_find)
     found = []
     for metal in self.metals:
-      if metal.layernum == str(number_to_find):
+      if key is not None and metal.layernum == key:
           found.append(metal)
     if found==[]:
       found = None
@@ -1956,19 +2051,19 @@ class metal_layers_list:
   def getlayernumbers (self):
     """list of all metal and via layer numbers in technology
     Returns:
-        list of int: all layer numbers in technology file
+        list of layer_key: all layer numbers in technology file (whole numbers)
     """
 
     layernumbers = []
     for metal in self.metals:
-      layernumbers.append(int(metal.layernum))
+      layernumbers.append(metal.layernum)
     return layernumbers 
 
 
   def get_layer_datatypes (self):
     """GDS layer number and datatype of every stackup layer: {layer name: (number, datatype or None)}.
        None: the layer has no Datatype and is read from the datatypes given to read_gds()."""
-    return {metal.name: split_layer_id(metal.layernum) for metal in self.metals}
+    return {metal.name: (metal.layernum.number, metal.layernum.datatype) for metal in self.metals}
 
 
   def has_references (self):
@@ -2106,7 +2201,7 @@ class derived_layer:
       variables = variables_list()
     self.name = resolve_required(data, "Name", variables)
     resolve_required(data, "Layer", variables)
-    self.layernum = resolve_int_attr(data, "Layer", variables)
+    self.layernum = layer_key.of(resolve_int_attr(data, "Layer", variables))
 
     operation = resolve_attr(data, "Operation", None, variables)
     self.operation = operation.upper() if operation is not None else None
@@ -2120,7 +2215,7 @@ class derived_layer:
     for operand in data.findall("Operand"):
       # a layer id with Datatype: that datatype of the layout, whatever the caller's datatype list says
       resolve_required(operand, "Layer", variables)
-      self.operands.append(resolve_layer_id(operand, "Layer", "Datatype", variables))
+      self.operands.append(layer_key.of(resolve_layer_id(operand, "Layer", "Datatype", variables)))
 
     if self.operation == "SIZE":
       if len(self.operands) != 1:
@@ -2137,7 +2232,7 @@ class derived_layer:
     Returns:
         string: String representation of derived_layer
     """
-    mystr = '      DerivedLayer Name=' + self.name + ' Layer=' + self.layernum + \
+    mystr = '      DerivedLayer Name=' + self.name + ' Layer=' + str(self.layernum) + \
             ' Operation=' + self.operation + ' Operands=' + str(self.operands) + \
             ' Oversize=' + str(self.oversize)
     return mystr
@@ -2167,13 +2262,14 @@ class derived_layers_list:
   def getbylayernumber (self, number_to_find):
     """Find derived layer by layer number
     Args:
-        number_to_find (int): layer number to find
+        number_to_find: layer number to find: a number, a text or a layer_key (see layer_key.of())
     Returns:
         derived_layer: derived layer with that layer number, None if not found
     """
+    key = _layer_key_or_none(number_to_find)
     found = None
     for derived in self.derived_layers:
-      if derived.layernum == str(number_to_find):
+      if key is not None and derived.layernum == key:
         found = derived
         break
     return found
@@ -2186,7 +2282,7 @@ class derived_layers_list:
     """
     layernumbers = []
     for derived in self.derived_layers:
-      layernumbers.append(int(derived.layernum))
+      layernumbers.append(derived.layernum)
     return layernumbers
 
 

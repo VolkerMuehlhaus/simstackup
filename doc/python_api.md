@@ -55,26 +55,53 @@ Each name must be a `<Variable>` of the file, and the value must be in its allow
 
 `materials.at_temperature(T)` gives the materials at a model temperature in °C: copies of those with temperature coefficients, with `sigma` and `Rs` at that temperature. `materials.temperature_lines(T)` gives the lines your program should show about it; a line that starts with `WARNING:` says that the temperature is outside the range of the data.
 
-**Dielectrics** (`dielectric_layers_list`): `.dielectrics`, `.get_by_name(name)`, `.get_boundary_layers()`. Each dielectric has `name`, `material`, `zmin`, `zmax`, `thickness`, `priority`, `gdsboundary` (the layer with its outline, or `None`) and `metals_inside`.
+**Dielectrics** (`dielectric_layers_list`): `.dielectrics`, `.get_by_name(name)`, `.get_boundary_layers()`. Each dielectric has `name`, `material`, `zmin`, `zmax`, `thickness`, `priority`, `gdsboundary` (the layer with its outline, a `layer_key`, or `None`) and `metals_inside`.
 
 **Layers** (`metal_layers_list`): the drawn layers, also vias, sheets and dielectric bricks. `.metals`, `.getbylayernumber(n)`, `.getbylayername(name)`, `.getlayernumbers()`, `.getallplanarmetals()`. Each layer has:
 
 | Attribute | Meaning |
 |---|---|
 | `name`, `material`, `priority` | |
-| `layernum` | identifies the layer, a **text**, see below |
-| `gds_layernum`, `datatype` | what is read from the layout |
+| `layernum` | identifies the layer: a `layer_key`, see below |
+| `gds_layernum`, `datatype` | what is read from the layout, as in the file (`gds_layernum` is a text) |
 | `zmin`, `zmax`, `thickness` | height |
 | `is_metal`, `is_via`, `is_sheet`, `is_dielectric`, `is_thermal` | what it is; `is_thermal`: a layer of thermal models only |
 | `above`, `below` | the neighbouring layers |
 
 `layers.without_thermal_layers()` is the list of an EM model, without the thermal-only layers. `layers.simulators` is the list of kinds of simulation the file is made for (`FDTD`, `FEM_EM`, `FEM_thermal`), or `None`; `reader.simulator_note(layers, kind)` gives the warning for a model of another kind, or `None`.
 
-**Derived layers** are in `layers.derived_layers`: the definitions only. simstackup reads no layout, so your program calculates the shapes. `get_ordered()` gives them in an order in which each one can be calculated.
+**Derived layers** are in `layers.derived_layers`: the definitions only. simstackup reads no layout, so your program calculates the shapes. `get_ordered()` gives them in an order in which each one can be calculated. `layernum` and each entry of `operands` is a `layer_key`.
+
+### Which layer: `layer_key`
+
+A layer of the layout is a GDS layer number and a datatype. `layernum` holds both: it is a `layer_key`, a whole number that knows its two parts.
+
+```python
+metal = layers.getbylayername("Metal1")
+key = metal.layernum
+print(key.number, key.datatype)        # 68 20; datatype None: the layer is read from the datatypes of the model
+print(key.text)                        # 68/20, or 134 for a layer without a Datatype
+
+polygons = {metal.layernum: [] for metal in layers.metals}     # a key of a dictionary
+if polygon_layer == metal.layernum:                            # no int() or str() needed
+    ...
+```
+
+`simstackup.layer_key.of(x)` makes one from what your program has: a number (`134`), a text (`"134"`, `"68/20"`) or a pair (`(68, 20)`). `getbylayernumber()` takes all of these too:
+
+```python
+layers.getbylayernumber(134)
+layers.getbylayernumber("68/20")
+layers.getbylayernumber((68, 20))
+```
+
+As a number, a layer without a `Datatype` is its GDS layer number (`134`). A layer with a `Datatype` is a longer number that holds both: 68/20 is `10006800020`. So `int(key)`, `str(key)`, sorting, and storing it in a file work as with any number.
+
+A layer without a `Datatype` is not equal to the same number with a datatype, also not with datatype 0.
 
 ### Good to know
 
-- **`layernum` is a text**, `"134"` and not `134`. Use `getbylayernumber(134)` and `getlayernumbers()`, which convert it. A layer with a `Datatype` has a longer number that holds both; `reader.split_layer_id()` takes it apart and `reader.layer_text()` writes it as `68/20`.
+- **`layernum` was a text** (`"134"`) in the first test version of simstackup (0.1.0b1), and still is in gds2palace's stackup reader. Programs written for that keep working: `int(layernum)` and `str(layernum)` give what they gave, and `layernum == "134"` is true. One thing differs: as the key of a dictionary or in a set, the text `"134"` no longer finds it; use the number or the `layer_key` there. `"Layer " + layernum` needs `str(layernum)`.
 - **`Material="PEC"` is an ideal conductor** and not in the list of materials: `materials.get_by_name("PEC")` gives `None`. Your program must look for the name, `reader.PEC_MATERIAL_NAME`.
 - **`AIR` is always there.** If the file has no material with this name, the reader adds it.
 
