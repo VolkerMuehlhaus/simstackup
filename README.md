@@ -11,6 +11,7 @@ A stackup file describes what a field solver must know about a process: the diel
 - **Reads** a stackup file and calculates everything: variables, expressions, and the absolute height of each layer.
 - **Checks** a file and lists all problems, with the name of the element and the attribute.
 - **Edits and writes** files, and keeps comments and everything else it doesn't know.
+- **Writes a file in an older format**, for a program that can't read the newer one.
 
 It needs only Python 3.9 or newer, no other packages. It doesn't read layouts, has no graphical user interface, and knows no simulator.
 
@@ -49,6 +50,14 @@ tree = simstackup.load_stackup_tree("my_stackup.xml")
 for problem in simstackup.validate_stackup(tree.getroot()):
     print(problem)
 ```
+
+To write a file in an older format (`schemaVersion`), here 2.0:
+
+```
+stackup_downgrade my_stackup.xml 2.0
+```
+
+This writes `my_stackup_schemaVersion2.0.xml` and prints what was changed. See [Writing an older format](https://github.com/VolkerMuehlhaus/simstackup/blob/main/doc/python_api.md#writing-an-older-format).
 
 ## Documentation
 
