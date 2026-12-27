@@ -2,6 +2,8 @@
 
 ## 0.1.0 (in development)
 
+Test versions: 0.1.0b1 and 0.1.0b2. New in 0.1.0b2: writing an older format (`stackup_downgrade`), and `layernum` as a number that knows its layer and datatype.
+
 First version as a package of its own. The reader is the one of gds2palace 0.17.0 (stackup reader 1.11.1), the writer the one of setupEM (stackup writer 1.7.0).
 
 **New: stackup format 4.0**, as in the stackup reader 1.12.0 of gds2palace:
