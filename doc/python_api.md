@@ -135,6 +135,46 @@ The tree is a normal `xml.etree.ElementTree`. For each section of the file there
 - adds a comment with the version of gds2palace's reader that the file needs
 - sorts the `<Layer>` elements by height and the points of a table by temperature
 
+## Writing an older format
+
+A program with an older stackup reader can't use a file in a newer format. `downgrade_file()` writes the file in an older format (`schemaVersion`): `"3.2"`, `"3.1"`, `"3.0"` or `"2.0"`. Take `"2.0"` if you don't know what the other program reads.
+
+```python
+notes = simstackup.downgrade_file("stackup.xml", "stackup_2.0.xml", "2.0")
+for note in notes:
+    print(note)
+```
+
+The same from the command line. Without a name for the new file, it is `stackup_schemaVersion2.0.xml`:
+
+```
+stackup_downgrade stackup.xml 2.0
+```
+
+The original file is not changed. The notes say what was done. A note that starts with `WARNING:` names something that the older format can't describe, so the new file no longer has it.
+
+| In the file | Written for an older format | From |
+|---|---|---|
+| `Simulators` | removed | 3.2 and older |
+| Table temperatures in °C | changed to kelvin | 3.2 and older |
+| Temperature coefficients | removed. `Conductivity` and `Rs` stay as they are, the values at the nominal temperature | 3.2 and older |
+| Thermal-only layers | removed, with a warning | 3.2 and older |
+| Allowed values of Variables | removed | 3.1 and older |
+| Thermal conductivity per direction | one value, with a warning: the one for all directions, else the vertical one | 3.1 and older |
+| `Datatype`, `Priority` | removed, with a warning | 3.1 and older |
+| Variables and expressions | replaced by their values | 3.0 and older |
+| `Reference` | replaced by heights: `Zmin` and `Zmax` for layers, a `Thickness` for each dielectric from top to bottom | 2.0 |
+| Derived layers | removed, with a warning: these shapes must be drawn in the layout | 2.0 |
+
+Two options, both also for the command (`--temperature 85`, `--thermal`):
+
+- `temperature=85` writes `Conductivity` and `Rs` at 85 °C, from the temperature coefficients.
+- `thermal=True` is for a thermal model: the thermal-only layers are kept and written as conductors.
+
+Comments are kept, also those about something that was removed. A comment at the top says that the file was downgraded.
+
+`downgrade_stackup(tree, "2.0")` does the same for a tree from `load_stackup_tree()`. It changes the tree and returns the notes.
+
 ## Names
 
 The names of functions and classes are those of gds2palace's stackup reader and setupEM's stackup writer, so that programs can change over easily. "Substrate" in `read_substrate` means the whole stackup, and `metal_layer` is any drawn layer.

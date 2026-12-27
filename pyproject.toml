@@ -13,6 +13,9 @@ readme = "README.md"
 requires-python = ">=3.9"
 dependencies = []
 
+[project.scripts]
+stackup_downgrade = "simstackup.downgrade:main"
+
 [project.urls]
 Homepage = "https://github.com/VolkerMuehlhaus/simstackup"
 Repository = "https://github.com/VolkerMuehlhaus/simstackup"

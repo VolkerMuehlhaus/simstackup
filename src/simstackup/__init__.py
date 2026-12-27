@@ -28,7 +28,8 @@ from . import reader, writer
 from .messages import StackupError, StackupWarning
 from .reader import SUPPORTED_SCHEMA_VERSION, parse_substrate, read_file_description, read_substrate
 from .writer import load_stackup_tree, new_stackup_tree, save_stackup_tree, validate_stackup
+from .downgrade import downgrade_file, downgrade_stackup
 
-__all__ = ["SUPPORTED_SCHEMA_VERSION", "StackupError", "StackupWarning", "load_stackup_tree", "new_stackup_tree",
-           "parse_substrate", "read_file_description", "read_substrate", "reader", "save_stackup_tree",
-           "validate_stackup", "writer"]
+__all__ = ["SUPPORTED_SCHEMA_VERSION", "StackupError", "StackupWarning", "downgrade_file", "downgrade_stackup",
+           "load_stackup_tree", "new_stackup_tree", "parse_substrate", "read_file_description", "read_substrate",
+           "reader", "save_stackup_tree", "validate_stackup", "writer"]
