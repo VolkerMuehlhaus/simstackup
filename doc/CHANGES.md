@@ -9,7 +9,7 @@ First version as a package of its own. The reader is the one of gds2palace 0.17.
 **New: stackup format 4.0**, as in the stackup reader 1.12.0 of gds2palace:
 
 - **Temperature coefficients** of metals and resistors (`TC1`, `TC2`, `TNom`, `TMin`, `TMax`). `materials.at_temperature(T)` gives the materials at a model temperature in °C, `materials.temperature_lines(T)` the lines to show about it, with a warning outside the valid range.
-- **Simulators** on `<Stackup>`: the kinds of simulation a file is made for (`FDTD`, `FEM_EM`, `FEM_thermal`). `layers.simulators` and `reader.simulator_note()`.
+- **Simulators** on `<Stackup>`: the kinds of simulation a file is made for (`FDTD`, `FEM_EM`, `MOM`, `FEM_thermal`). `layers.simulators` and `reader.simulator_note()`.
 - **Thermal-only layers** (`Type="thermal"`), left out of EM models by `layers.without_thermal_layers()`.
 - **Table temperatures in °C** with `TemperatureUnit="C"` on `<Table>`.
 - The writer checks the new attributes and stamps the 4.0 comment when a file uses them.
