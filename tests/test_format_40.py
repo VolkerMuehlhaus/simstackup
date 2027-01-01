@@ -145,6 +145,10 @@ def test_simulators(tmp_path):
     assert metals.without_thermal_layers().simulators == ["FEM_EM", "FDTD"]
     _, _, metals = parse(simulators='Simulators="FEM_thermal"')
     assert "made for FEM (thermal), not for FDTD models" in reader.simulator_note(metals, "openems")
+    (_, _, metals), caught = read(tmp_path, simulators='Simulators="mom FEM_EM"')   # MoM: for solvers of other tools
+    assert metals.simulators == ["MOM", "FEM_EM"] and caught == []
+    assert reader.simulator_note(metals, "palace") is None
+    assert "made for MoM, FEM (EM), not for FDTD models" in reader.simulator_note(metals, "openems")
     _, _, metals = parse()
     assert metals.simulators is None and reader.simulator_note(metals, "FEM_EM") is None
 

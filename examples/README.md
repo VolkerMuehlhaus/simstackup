@@ -320,7 +320,7 @@ File 06 is the stackup of file 04 with the four features of `schemaVersion="4.0"
 z values and materials as file 04, plus one layer.
 
 - **Simulators.** `<Stackup schemaVersion="4.0" Simulators="FEM_EM FEM_thermal">` says what the file is made
-  for: FEM models for EM (Palace, Elmer) and for heat (Elmer). The kinds are `FDTD`, `FEM_EM` and `FEM_thermal`.
+  for: FEM models for EM (Palace, Elmer) and for heat (Elmer). The kinds are `FDTD`, `FEM_EM`, `MOM` and `FEM_thermal`.
   An openEMS model (FDTD) with this file gets a warning, not an error. `layers.simulators` is the list,
   `simstackup.reader.simulator_note(layers, "FDTD")` the warning.
 - **Temperature coefficients.** The metals and resistors have `TC1` (the resistors also `TC2`), `TNom`, `TMin` and `TMax`:

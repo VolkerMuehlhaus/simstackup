@@ -68,7 +68,7 @@ Each name must be a `<Variable>` of the file, and the value must be in its allow
 | `is_metal`, `is_via`, `is_sheet`, `is_dielectric`, `is_thermal` | what it is; `is_thermal`: a layer of thermal models only |
 | `above`, `below` | the neighbouring layers |
 
-`layers.without_thermal_layers()` is the list of an EM model, without the thermal-only layers. `layers.simulators` is the list of kinds of simulation the file is made for (`FDTD`, `FEM_EM`, `FEM_thermal`), or `None`; `reader.simulator_note(layers, kind)` gives the warning for a model of another kind, or `None`.
+`layers.without_thermal_layers()` is the list of an EM model, without the thermal-only layers. `layers.simulators` is the list of kinds of simulation the file is made for (`FDTD`, `FEM_EM`, `MOM`, `FEM_thermal`), or `None`; `reader.simulator_note(layers, kind)` gives the warning for a model of another kind, or `None`.
 
 **Derived layers** are in `layers.derived_layers`: the definitions only. simstackup reads no layout, so your program calculates the shapes. `get_ordered()` gives them in an order in which each one can be calculated. `layernum` and each entry of `operands` is a `layer_key`.
 
